@@ -1331,7 +1331,7 @@ h1 {
               <div class="risk-note"><b>1｜登入與使用入口</b><br>使用原本的管理員 Email 和密碼登入。現在只有管理員雷達，已取消獨立會員登入、會員選股頁與會員名單介面。個人已買進股票仍保存在原帳號中，不會因取消會員版而消失。</div>
               <div class="risk-note"><b>2｜S 算模型，C 提供盤中報價</b><br><b>S（Supabase）</b>保留完整 A／B／C、V5、MA10／MA20／MA60、KD、MACD、量價、籌碼及持股風控模型，不搬到 C。<br><b>C（Cloudflare）</b>只為 S 完整模型已選出的「發動前（含原發動中）、進場雷達」候選，以及管理員「已買進」股票取得盤中價；不掃全市場、不自行增刪候選，也不修改 A／B／C、V5 或籌碼結果。只有報價 Worker 健康檢查及登入驗證通過才啟用；失敗不冒充已有即時價。</div>
               <div class="risk-note"><b>3｜每天什麼時候更新？</b><br><b>交易日 09:00～13:30</b>：C 報價橋接成功後，🟠發動前、🎯進場雷達、📌已買進在網頁前景時約每 <b>3 分鐘</b>低頻更新今日有效成交價。沒有今日有效價時不顯示 0.00，也不以昨收冒充。<br><b>交易日 13:00～13:29</b>：📌已買進 12 分鐘存活觀察只在 <b>12:50～13:20</b> 累計有效成交；C 無有效報價時不會假裝通過。<br><b>交易日 21:00～21:55</b>：S 依原排程分批更新完整日 K 選股，並非每檔在 21:00 就全部更新完成。</div>
-              <div class="risk-note"><b>4｜簡單看三區</b><br>🟠 <b>發動前</b>：底部整理、均線轉強及接近發動，也收錄原發動中 S 候選；🌱早期轉強代表低位階與量價改善、但三線未全轉強，只能優先追蹤，尚不可試單。<br>🎯 <b>進場雷達</b>：已起漲、突破或適合回踩觀察的候選，仍須判斷風險和位置，不代表每檔都能立刻買。<br>📌 <b>已買進</b>：只顯示自己已記錄的持股、成本與風控，沒有盤中報價時也不會刪除持股。每檔收合列都固定顯示「收盤跌破 MA20 連續天數（0/3、1/3、2/3、達3天）」；今天盤中首次跌破只顯示暫列，待盤後完整日K才正式累加。</div>
+              <div class="risk-note"><b>4｜簡單看三區</b><br>📈 <b>強勢股</b>：強勢回檔轉強優先，其次強勢突破與趨勢觀察；原底部起漲作輔助。候選不代表可試單或買進。<br>🎯 <b>進場雷達</b>：已起漲、突破或適合回踩觀察的候選，仍須判斷風險和位置，不代表每檔都能立刻買。<br>📌 <b>已買進</b>：只顯示自己已記錄的持股、成本與風控，沒有盤中報價時也不會刪除持股。每檔收合列都固定顯示「收盤跌破 MA20 連續天數（0/3、1/3、2/3、達3天）」；今天盤中首次跌破只顯示暫列，待盤後完整日K才正式累加。</div>
               <div class="risk-note"><b>5｜四種買點顏色與防追高</b><br>🔴 <b>暫不新買</b>：突破失敗、均線結構破壞，或今日有效成交價出現放量下跌且跌破短均線；今日紅燈優先於昨日橘色卡位／突破訊號。<br>🟡 <b>近買點／等確認</b>：條件缺量或位置，先觀察。<br>🟠 <b>可小量試單</b>：風險過濾通過，部位保守。<br>🟢 <b>正式買點</b>：完整條件成立，再評估分批進場。<br>還要核對 MA10／20／60、K 棒、KD／MACD、成交量至少 1,000 張與距 MA20 的乖離。防追高改採大型權值股 +8%、一般／強勢主流股 +12%、已確認中小型飆股 +15% 的 MA20 正乖離上限；盤後訊號不是即時成交保證。</div>
               <div class="risk-note"><b>6｜已買進怎麼管理？</b><br>B方案：禁止攤平，買進成本-10%停損；最高已觀察獲利達+20%後，最高價回落5%提示移動停利；強勢股不限30天。MA與箱型僅供趨勢觀察，不作獨立強制出場。系統不自動下單。</div>
               <div class="risk-note"><b>7｜看清三種時間</b><br><b>技術模型基準</b>：最新完整日 K 日期；盤中顯示上一有效交易日是正常的。<br><b>系統最新掃描</b>：S 最近一次模型快照掃描時間；排程執行成功不代表全市場更新完。<br><b>今日報價時間</b>：僅代表有效成交價取得時間，不等於 KD、MACD 等完整選股模型盤中重算。休市日不會有新的當日成交價。</div>
@@ -1351,7 +1351,7 @@ h1 {
         <section class="box control-panel">
           <div class="nav-label">三區追蹤｜S 模型・C 今日成交</div>
           <div class="tabs primary-tabs">
-            <button class="tab on" data-stage="LAUNCH">🟠 發動前</button>
+            <button class="tab on" data-stage="LAUNCH">📈 強勢股</button>
             <button class="tab" data-stage="ENTRY">🎯 進場雷達</button>
             <button class="tab" data-stage="HOLDING">📌 已買進</button>
             <button class="refresh" id="refresh">重新整理</button>
@@ -2109,14 +2109,14 @@ h1 {
       // liveBasePicks (the actively displayed candidate pool). Preserve its
       // observed model in memory only, without any extra S/C requests.
       let searchedStockModelForManualTrade = null;
-      const LAUNCH_DATA_CACHE_KEY = 'asheng-launch-data-v3-unified-shanchuan';
+      const LAUNCH_DATA_CACHE_KEY = 'asheng-launch-data-v4-strong-selection';
       const readLaunchDataCache = () => {
         try {
           const cached = JSON.parse(localStorage.getItem(LAUNCH_DATA_CACHE_KEY) || 'null');
           // Existing full model remains a read-only observation when a source
           // temporarily times out. Calendar-date + signed-v2 controls still expire it.
           if (!cached?.saved_at || !cached?.data || Date.now() - Number(cached.saved_at) > 5 * 86400000) return null;
-          if (!isLockedRulePayload(cached.data) || !Array.isArray(cached.data.picks)) return null;
+          if (!isLockedRulePayload(cached.data) || !Array.isArray(cached.data.picks) || cached.data.strong_selection?.version!=='2026-11-30-strong-selection-v1') return null;
           if(cached.data.quality_screen!=='2026-10-16-unified-shanchuan-generation-v3'
             ||cached.data.candidate_generation!=='shanchuan-independent-v2')return null;
           const valid=cached.data.picks.filter(recentModelForDisplay);
@@ -2125,7 +2125,7 @@ h1 {
       };
       const writeLaunchDataCache = data => {
         try {
-          if (!data?.ok || !isLockedRulePayload(data) || !Array.isArray(data.picks)) return;
+          if (!data?.ok || !isLockedRulePayload(data) || !Array.isArray(data.picks) || data.strong_selection?.version!=='2026-11-30-strong-selection-v1') return;
           if(data.quality_screen!=='2026-10-16-unified-shanchuan-generation-v3'
             ||data.candidate_generation!=='shanchuan-independent-v2')return;
           const safePicks=data.picks.filter(recentModelForDisplay);
@@ -2141,12 +2141,13 @@ h1 {
             quality_screen:data.quality_screen || null,
             candidate_generation:data.candidate_generation||null,
             quality_total:data.quality_total ?? null,
+            strong_selection:data.strong_selection||null,
             picks:safePicks.slice(0,250)
           };
           localStorage.setItem(LAUNCH_DATA_CACHE_KEY, JSON.stringify({ saved_at:Date.now(), data:compact }));
         } catch (error) {}
       };
-      const ENTRY_POOL_CACHE_KEY = 'asheng-entry-pool-v10-unified-shanchuan';
+      const ENTRY_POOL_CACHE_KEY = 'asheng-entry-pool-v11-strong-selection';
       const readEntryPoolCache = () => {
         try {
           const cached = JSON.parse(localStorage.getItem(ENTRY_POOL_CACHE_KEY) || 'null');
@@ -2542,7 +2543,7 @@ h1 {
         const seen = new Set();
         const matches = idList.filter(id=>id&&!seen.has(id)&&(seen.add(id),byId.has(id)))
           .map(id=>byId.get(id));
-        const stageName = stage === 'LAUNCH'?'🌱 發動前':stage==='ENTRY'?'🎯 進場雷達':'📌 已買進';
+        const stageName = stage === 'LAUNCH'?'📈 強勢股':stage==='ENTRY'?'🎯 進場雷達':'📌 已買進';
         const samples = stage === 'LAUNCH'
           ? rows.flatMap(r => (r.candidates || []).slice(0,10))
           : matches.slice(0,20);
@@ -2646,11 +2647,11 @@ h1 {
       // Shared S model snapshots ONLY. Never alter Cloudflare quotes or private holdings.
       const sharedModelSnapshots=new Map(), sharedModelInFlight=new Map();
       // Session-only persistence avoids refetch on reload; portfolio/C quotes stay separate.
-      const SHARED_MODEL_STORAGE_PREFIX='asheng-s-model-v2:';
+      const SHARED_MODEL_STORAGE_PREFIX='asheng-s-model-v3-strong:';
       // Only already-authorized, public-market EOD candidate payloads; never cache
       // a membership response, a JWT, holding details or Cloudflare quotes.
       // Account namespace prevents accidental sharing in a multi-login device.
-      const SHARED_MODEL_CROSS_TAB_PREFIX='asheng-s-model-public-v1:'+portfolioId+':';
+      const SHARED_MODEL_CROSS_TAB_PREFIX='asheng-s-model-public-v2-strong:'+portfolioId+':';
       const availableModelStorages=()=>{
         const stores=[];
         try{stores.push([sessionStorage,SHARED_MODEL_STORAGE_PREFIX]);}catch(error){}
@@ -2891,7 +2892,7 @@ h1 {
       };
       const refreshGlobalHeaderSummary = async () => {
         try {
-          const query = new URLSearchParams({ limit:'1', fresh_hours:'144', mode:'launch', view_policy:'passive_observation_20261020' });
+          const query = new URLSearchParams({ limit:'1', fresh_hours:'144', mode:'launch', view_policy:'strong_selection_20261130' });
           const joiner = API.includes('?') ? '&' : '?';
           const result = await fetchJsonWithTimeout(API + joiner + query.toString(), { cache:'no-store' }, 10000);
           if (result.response.ok && result.data?.ok && isLockedRulePayload(result.data)) applyGlobalHeaderSummary(result.data);
@@ -6837,6 +6838,12 @@ h1 {
         const m=strongSelectionMeta(item);
         return m?({strong_pullback:'強勢回檔轉強',strong_breakout:'強勢突破',strong_trend_watch:'強勢趨勢觀察'}[m.kind]+'｜'+Number(m.score||0)+'分｜盤後候選，非買點'):'';
       };
+      const strongSummaryText = (items,meta=null) => {
+        const ss=items.map(strongSelectionMeta).filter(Boolean);
+        const n=k=>ss.filter(x=>x.kind===k).length;
+        const source=meta?.version==='2026-11-30-strong-selection-v1'?'｜比較樣本 '+Number(meta.sample_size||0)+' 檔':'';
+        return '📈 強勢股｜畫面：回檔轉強 '+n('strong_pullback')+'｜強勢突破 '+n('strong_breakout')+'｜趨勢觀察 '+n('strong_trend_watch')+'｜其他觀察 '+(items.length-ss.length)+source+'｜盤後候選，非買點';
+      };
       const launchQualityState = item => {
         // Personal holdings are managed exclusively in 已買進.
         if (holdings.has(String(item?.stock_id||''))) return {keep:false,rank:0,className:'held',label:'📌 已買進'};
@@ -7532,10 +7539,11 @@ h1 {
             for (let attempt = 0; attempt < 2; attempt++) {
               try {
                 const limit = attempt === 0 ? '250' : '100';
-                const result = await fetchSharedModelSnapshot(API + '&' + new URLSearchParams({ limit, fresh_hours:'144', mode: 'launch', view_policy:'passive_observation_20261020' }).toString(), attempt === 0 ? 15000 : 12000);
+                const result = await fetchSharedModelSnapshot(API + '&' + new URLSearchParams({ limit, fresh_hours:'144', mode: 'launch', view_policy:'strong_selection_20261130' }).toString(), attempt === 0 ? 15000 : 12000);
                 response = result.response;
                 launchData = result.data;
-                if (response.ok && launchData.ok) break;
+                if (response.ok && launchData.ok && launchData.strong_selection?.version==='2026-11-30-strong-selection-v1') break;
+                launchData=null;
               } catch (error) {
                 if (attempt === 0) {
                   $('#list').innerHTML = '<div class="box empty loading">候選資料較大，正在切換快速載入…</div>';
@@ -7737,13 +7745,13 @@ h1 {
               ? `｜⚠️ 最新交易日僅更新 ${Number(progress.latest_count || 0)}/${Number(progress.total_stocks || 0)} 檔；未掃齊，不能判定全市場為零`
               : '';
             const historicalCount=rankedPicks.filter(item=>item.__observation_only===true).length;
-            $('#note').textContent = `🌱 發動前｜追蹤 ${rankedPicks.length} 檔（⚪ 待新版確認 ${historicalCount}）｜🔥發動中 ${activeCount}｜🟠發動前 ${pre}｜🟢突破 ${breakout}｜🔁回踩 ${add}｜${launchTally.text}${scanText}`;
+            $('#note').textContent = strongSummaryText(rankedPicks,data.strong_selection)+scanText;
           }
           const launchStillIncomplete = progress.latest_complete !== true || String(progress.latest_as_of || '') !== expectedSignalDataDate();
           stableListRender(rankedPicks.length || (stage==='LAUNCH'&&scoutOnlyLaunchRows().length)
             ? (stage === 'LAUNCH' ? launchListHtml(rankedPicks) : rankedPicks.map(card).join(''))
             : `<div class="box empty">${stage === 'LAUNCH'
-                ? '🌱 目前發動前可觀察 0 檔。' + launchTally.text + '。'
+                ? '📈 目前強勢股分頁沒有符合顯示條件的候選。'
                   + (launchStillIncomplete
                     ? ' ⚠️ 最新完整日K僅更新 ' + Number(progress.latest_count || 0) + '/' + Number(progress.total_stocks || 0) + ' 檔；覆蓋未完成，不代表全市場沒有候選。'
                     : ' 本輪沒有符合展示規則的未持有候選；不放寬條件湊數。')
@@ -9382,6 +9390,8 @@ h1 {
           trialable:false,buyable:false,text:status,
           detail:overnightLifecycleState(item).tomorrow};
         const simple=radarSimpleView(item,q,launchDisplayAction,'launch',risk);
+        const strongMeta=strongSelectionMeta(item);
+        const strongTag=strongMeta?'<span class="signal-note" style="display:block;font-weight:700;color:inherit">'+esc(strongSelectionLabel(item))+'</span>':'';
         const detailed=item?.__passive_monitor===true
           ?'<div class="model-only-note">🟡 支撐追蹤，不是正式買點；請等待新版完整日K及C成交風控驗證。</div>'
             +card(item,{hideSignal:true,historicalObservation:true,quote:q,actionOverride:launchDisplayAction})
@@ -9394,7 +9404,7 @@ h1 {
         return `<section class="launch-mini-wrap" data-stock-id="${esc(id)}">
           <details class="entry-mini" data-stock-key="${esc(id)}"${selected}>
             <summary class="entry-mini-summary radar-compact-summary" aria-label="${esc(id+' '+String(item?.stock_name||'')+' '+status)}">
-              <span class="entry-mini-name"><strong>${esc(id)} ${esc(item?.stock_name||'')}</strong>${priceLimitTagHtml(item,q)}<small class="radar-simple-badge ${simple.status}${simple.pattern?' radar-pattern-badge':''}">${esc(simple.label)}</small></span>
+              <span class="entry-mini-name"><strong>${esc(id)} ${esc(item?.stock_name||'')}</strong>${priceLimitTagHtml(item,q)}<small class="radar-simple-badge ${simple.status}${simple.pattern?' radar-pattern-badge':''}">${esc(simple.label)}</small>${strongTag}</span>
               <span class="entry-mini-expand">展開</span>
               ${simple.html}
             ${sectorRotationCompactHtml(item)}
@@ -9584,16 +9594,16 @@ h1 {
           const rows = liveBasePicks.filter(item => launchQualityState(item).keep);
           stableListRender(rows.length||scoutOnlyLaunchRows().length
             ?launchListHtml(rows)
-            :'<div class="box empty">目前沒有符合發動前條件的候選股。</div>');
+            :'<div class="box empty">目前沒有符合強勢股顯示條件的候選。</div>');
           setCandidateSummary('cCount', rows.length, '目前畫面符合發動前條件');
           $('#note').textContent = taipeiMarketState().open
-            ? `⚠️ Cloudflare C 尚未通過健康檢查｜${rows.length} 檔僅顯示盤後模型，不能當即時買點；依既有三分鐘節奏重試。`
-            : `🌱 發動前｜${rows.length} 檔｜日 K 模型於交易日晚上 9 點分批更新，盤中不抓價。`;
+            ? strongSummaryText(rows)+'｜即時行情尚未驗證，僅顯示盤後模型'
+            : strongSummaryText(rows)+'｜日K依既有排程更新';
           return;
         }
         const market = taipeiMarketState();
         if (!market.open && !(market.weekday && market.totalMinutes > 810)) {
-          $('#note').textContent = `🌱 發動前｜只保留接近發動、位置未過熱的候選｜目前非盤中，下一交易時段會顯示今日即時價格。`;
+          $('#note').textContent = strongSummaryText(liveBasePicks.filter(item=>launchQualityState(item).keep))+'｜目前非盤中';
           return;
         }
         try {
@@ -9650,16 +9660,16 @@ h1 {
           launchDisplayedIds=new Set(liveLaunchItems.map(item=>String(item.stock_id||'')));
           stableListRender(liveLaunchItems.length||scoutOnlyLaunchRows().length
             ?launchListHtml(liveLaunchItems,liveQuoteMap)
-            :'<div class="box empty">目前沒有仍符合發動前條件的股票；只有明確轉弱、跌離發動區或位置過熱才會移出。</div>',{quoteUpdate:true});
+            :'<div class="box empty">目前沒有仍符合強勢股觀察條件的股票；過熱或轉弱會移出。</div>',{quoteUpdate:true});
           const quoteTimes = rows.map(row => row.quote?.quote_time).filter(Boolean);
           const latestQuote = quoteTimes.length ? quoteTimes.sort().at(-1) : '-';
           const missing=liveBasePicks.filter(item=>!quoteMap.has(String(item.stock_id))).map(item=>String(item.stock_id)).slice(0,9);
           const requestedCount=new Set(quoteTargets.map(item=>String(item.stock_id))).size;
-          $('#note').textContent = `🌱 發動前｜追蹤 ${rows.length} 檔｜🔥發動中 ${rows.filter(row=>isActiveLaunchItem(row.item)).length}｜C 今日有效成交 ${quoteMap.size}/${requestedCount} 檔｜最後成交 ${latestQuote}｜${payload.cached_last_trade||0} 檔沿用今日前次有效成交${missing.length?'｜尚未取得 '+missing.join('、'):''}｜約3分鐘取樣｜日K不盤中重算。`;
+          $('#note').textContent = strongSummaryText(liveLaunchItems)+`｜C 今日有效成交 ${quoteMap.size}/${requestedCount} 檔｜最後成交 ${latestQuote}｜約3分鐘取樣`;
         } catch (error) {
           if (navigationSeq !== renderNavToken || stage !== renderStage) return;
           stableListRender(launchListHtml(liveBasePicks.filter(item=>launchQualityState(item).keep)));
-          $('#note').textContent = `🌱 發動前｜盤中報價暫時無法讀取，先依最新日K分類；不顯示明顯過熱、轉弱或過期候選。`;
+          $('#note').textContent = strongSummaryText(liveBasePicks.filter(item=>launchQualityState(item).keep))+'｜盤中報價暫時無法讀取';
         }
       }
 
@@ -10068,7 +10078,7 @@ h1 {
       const entrySourceUrl = (base, params) => base + (String(base).includes('?') ? '&' : '?') + params.toString();
       const loadEntrySourcePair = async () => {
         const paramsV5 = new URLSearchParams({ limit:'100', fresh_hours:'144', mode:'monitor' });
-        const paramsLaunch = new URLSearchParams({ limit:'250', fresh_hours:'144', mode:'launch', view_policy:'passive_observation_20261020' });
+        const paramsLaunch = new URLSearchParams({ limit:'250', fresh_hours:'144', mode:'launch', view_policy:'strong_selection_20261130' });
         const settled = await Promise.allSettled([
           fetchSharedModelSnapshot(entrySourceUrl(V5_API, paramsV5), 15000),
           fetchSharedModelSnapshot(entrySourceUrl(API, paramsLaunch), 15000),
