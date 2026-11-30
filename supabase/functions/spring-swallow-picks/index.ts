@@ -84,6 +84,48 @@ async function attachTDCC(rows:any[]){
 }
 
 async function textSample(r:Response){try{return (await r.clone().text()).slice(0,300)}catch{return ''}}
+function buildStrongSelection(rows:any[],latest:string,reference:any[]=[]){
+  const mean=xs=>xs.reduce((s,x)=>s+x,0)/xs.length;
+  const pool=rows.filter(x=>String(x.as_of||"")===latest).map(x=>{
+    const m=x.metrics||{},a=m.learning_prices;
+    if(!Array.isArray(a)||a.length<65||String(a[a.length-1]?.[0])!==latest)return null;
+    const c=a.slice(-65).map(r=>Number(r[2]));
+    if(!c.every(n=>Number.isFinite(n)&&n>0))return null;
+    const last=c[c.length-1],p5=last/c[c.length-6]-1,p10=last/c[c.length-11]-1,p20=last/c[c.length-21]-1;
+    return {x,m,c,last,p5,p10,p20,ma5:mean(c.slice(-5)),ma10:mean(c.slice(-10)),ma20:mean(c.slice(-20)),ma60:mean(c.slice(-60)),ma60prior:mean(c.slice(-65,-5))};
+  }).filter(Boolean);
+  const comparator=reference.length>=30?reference:pool.map(z=>({p5:z.p5,p10:z.p10,p20:z.p20,industry:z.x.industry}));
+  const benchmark=reference.length>=30?"同交易日已完成有效模型樣本（非加權指數）":"同交易日有效候選樣本（非加權指數）";
+  if(comparator.length<30)return {rows:[],sample:comparator.length,benchmark,industry_coverage:0};
+  const sorted=k=>comparator.map(z=>z[k]).sort((a,b)=>a-b);
+  const a5=sorted("p5"),a10=sorted("p10"),a20=sorted("p20");
+  const rank=(a,v)=>{let lo=0,hi=a.length;while(lo<hi){const mid=(lo+hi)>>1;if(a[mid]<=v)lo=mid+1;else hi=mid}return Math.max(0,(lo-1)/(a.length-1))};
+  const groups=new Map();
+  for(const z of comparator){const k=String(z.industry||"").trim();if(k){if(!groups.has(k))groups.set(k,[]);groups.get(k).push(z.p20)}}
+  const industryGroups=[...groups.entries()].filter(([,a])=>a.length>=3);
+  const industryMeans=industryGroups.map(([k,a])=>[k,mean(a)]);
+  const industryScores=industryMeans.map(([,n])=>n).sort((a,b)=>a-b);
+  const industryMap=new Map(industryMeans);
+  const candidates=[];
+  for(const z of pool){
+    const {x,m,c,last,p5,p10,p20,ma5,ma10,ma20,ma60,ma60prior}=z;
+    const r5=rank(a5,p5),r10=rank(a10,p10),r20=rank(a20,p20),bias=(last/ma20-1)*100;
+    const vol=Number(m.current_volume_lots),avg=Number(m.avg_volume_20_lots),vr=vol/avg,prev=c[c.length-2];
+    const industry=String(x.industry||"").trim(),im=industryMap.get(industry),ir=typeof im==="number"&&industryScores.length>=2?rank(industryScores,im):null;
+    const trend=ma5>ma10&&ma10>ma20&&ma20>ma60&&ma60>ma60prior&&last>=ma10;
+    const liquid=vol>=1000&&avg>=500&&Number.isFinite(vr);
+    if(!trend||!liquid||p20<=0||p10<=0||r20<.7||r10<.5||r5<.5||!chase(x,last)||bias<0||bias>12||m.entry_candle_guard?.weak_after_breakout===true||m.holding_management?.strong_breakdown===true)continue;
+    const hi=Number(m.high20_prev),recent=c.slice(-6,-1);
+    const pullback=last>prev&&vr<=1.2&&recent.some(v=>Math.abs(v/ma10-1)<=.025||Math.abs(v/ma20-1)<=.025)&&recent.every(v=>v>=ma20*.97);
+    const breakout=hi>0&&last>hi&&last>prev&&vr>=1.2&&vr<=2.5;
+    const kind=pullback?"strong_pullback":breakout?"strong_breakout":"strong_trend_watch";
+    const score=Math.round(30*(.2*r5+.3*r10+.5*r20)+25+(pullback||breakout?20:10)+(bias<=6?15:10)+(ir===null?0:10*ir));
+    candidates.push({...x,__strong_candidate:true,metrics:{...m,strong_selection:{version:"2026-11-30-strong-selection-v1",kind,score,rank5_pct:Math.round(r5*100),rank10_pct:Math.round(r10*100),rank20_pct:Math.round(r20*100),return5_pct:+(p5*100).toFixed(2),return10_pct:+(p10*100).toFixed(2),return20_pct:+(p20*100).toFixed(2),industry_rank_pct:ir===null?null:Math.round(ir*100),sample_size:comparator.length,ma20_bias_pct:+bias.toFixed(2),day_volume_ratio:+vr.toFixed(2),candidate_only:true,live_confirmation_required:true,benchmark}}});
+  }
+  const weight={strong_pullback:3,strong_breakout:2,strong_trend_watch:1};
+  candidates.sort((a,b)=>weight[b.metrics.strong_selection.kind]-weight[a.metrics.strong_selection.kind]||b.metrics.strong_selection.score-a.metrics.strong_selection.score||String(a.stock_id).localeCompare(String(b.stock_id)));
+  return {rows:candidates,sample:comparator.length,benchmark,industry_coverage:industryGroups.length};
+}
 Deno.serve(async(req)=>{
   if(req.method==='OPTIONS')return new Response('ok',{headers:H});
   if(req.method!=='GET')return out({ok:false,error:'GET only'},405);
@@ -611,6 +653,29 @@ Deno.serve(async(req)=>{
   const latestIds=new Set(rows.filter((x:any)=>String(x?.as_of||'')===latestAsOf).map((x:any)=>String(x.stock_id||'')));
   const latestCount=Number.isFinite(exactCount)?exactCount:latestIds.size;
   const latestPercent=total?+((latestCount/total)*100).toFixed(1):0;
-  const liveRanked=await attachTDCC(ranked);
-  return out({ok:true,tdcc_gate_version:TDCC_GATE_VERSION,chase_rule_version:CHASE_RULE_VERSION,rule_version:'2026-10-06-ma10-20-60-v1',rule_locked:true,mode,generated_at:new Date().toISOString(),fresh_hours:hrs,quality_screen:'2026-10-16-unified-shanchuan-generation-v3',candidate_generation:'shanchuan-independent-v2',quality_total:mode==='launch'?launchRows.length:null,prior_model_date:previousCandidateModelDay||null,prior_observe_count:mode==='launch'?launchRows.filter((x:any)=>String(x.as_of||'')===previousCandidateModelDay).length:0,has_more:mode==='launch'&&launchRows.length>ranked.length,observation_only:true,observation_launch:observationLaunch,observation_entry:observationEntry,observation_followups:observationFollowups,scout_observations:(mode==='launch'||mode==='monitor'?scoutObservations:[]),scout_policy:'shan-chuan-passive-first-bar-no-buy-no-extra-scan',observation_rule:'historical_snapshot_passive_watch_only_no_buy',launch_counts:launchCounts,progress:{total_stocks:total,scanned_recent:freshCount,scanned_recent_estimated:freshCountEstimated,scanned_fresh:latestCount,percent:latestPercent,latest_as_of:latestAsOf,latest_count:latestCount,latest_percent:latestPercent,latest_complete:total>0&&latestCount>=total*.98,cursor:state.cursor_pos??0,last_batch_at:state.last_batch_at,last_cycle_at:state.last_cycle_at,last_error:state.last_error,complete_cycle:!!state.last_cycle_at},stage_counts:stageCounts,industry_leaders:industryLeaders,picks:liveRanked,filters:{min_daily_volume_lots_for_A:1000,bc_stage_exempt_from_daily_volume_display_filter:true,bc_low_volume_shown_as_warning:true,launch_candidate_exempt_from_daily_volume_display_filter:true,launch_candidate_rule:'2026-10-06：MA10/20/60齊揚且股價站上三線；發動前哨距20日前高約5%內；首根首次突破20日前高＋紅K＋量達20日均量1倍＋漲幅<=8%即抓；三線糾結<=8%只加分不淘汰；V5作後續二次確認。',v5_formal_liquidity_unchanged:true,exact_symbol_search_exempt:true,holdings_exempt_via_exact_search:true},entry_validation:{status:'hold',run_id:'2ead7e08-ce77-4c7b-acf3-58437e66b209',reason:'2025+樣本外回測未通過正期望門檻',formal_entry_enabled:false},notes:{A:'低階候選',B:'結構轉強標籤',C:'回踩再攻標籤',WATCH:'發動雷達可先於B/C出現'},disclaimer:'研究型選股模型，僅供研究參考，不構成投資建議。'});
+  const strongPrimary=(!stage&&(mode==='launch'||mode==='monitor'||mode===''));
+  const strengthReference:any[]=[];
+  if(strongPrimary&&/^\d{4}-\d{2}-\d{2}$/.test(latestAsOf)){
+    try{
+      for(let offset=0;offset<3000;offset+=500){
+        const query='spring_swallow_scan_results?select=stock_id,industry,p0:metrics->learning_prices->-1->>2,p5:metrics->learning_prices->-6->>2,p10:metrics->learning_prices->-11->>2,p20:metrics->learning_prices->-21->>2,last_day:metrics->learning_prices->-1->>0&as_of=eq.'+latestAsOf+'&metrics->box_strategy->>model_generation=eq.shanchuan-independent-v2&metrics->box_strategy->discovery->>version=eq.2026-10-16-shanchuan-independent-v2&metrics->>chase_rule_version=eq.'+CHASE_RULE_VERSION+'&order=stock_id.asc&limit=500&offset='+offset;
+        const ref=await db(query);
+        if(!ref.ok){strengthReference.length=0;break;}
+        const page=await ref.json();
+        if(!Array.isArray(page)){strengthReference.length=0;break;}
+        for(const z of page){
+          const v=[z.p0,z.p5,z.p10,z.p20].map(Number);
+          if(String(z.last_day)!==latestAsOf||!v.every(n=>Number.isFinite(n)&&n>0))continue;
+          strengthReference.push({industry:z.industry,p5:v[0]/v[1]-1,p10:v[0]/v[2]-1,p20:v[0]/v[3]-1});
+        }
+        if(page.length<500)break;
+      }
+    }catch{strengthReference.length=0}
+  }
+  const strongSelection=buildStrongSelection(baseRows,latestAsOf,strengthReference);
+  const strongRows=strongSelection.rows;
+  const legacySecondary=ranked.filter((x:any)=>x.metrics?.bottom_start?.confirmed===true||x.metrics?.bottom_start?.current_base===true||(mode==='monitor'&&!!signedEntryLife(x)));
+  const selected=strongPrimary?[...new Map([...strongRows,...legacySecondary].map((x:any)=>[String(x.stock_id),x])).values()].map((x:any)=>strongRows.find((y:any)=>String(y.stock_id)===String(x.stock_id))||x).slice(0,limit):ranked;
+  const liveRanked=await attachTDCC(selected);
+  return out({ok:true,tdcc_gate_version:TDCC_GATE_VERSION,chase_rule_version:CHASE_RULE_VERSION,rule_version:'2026-10-06-ma10-20-60-v1',rule_locked:true,mode,generated_at:new Date().toISOString(),fresh_hours:hrs,quality_screen:'2026-10-16-unified-shanchuan-generation-v3',candidate_generation:'shanchuan-independent-v2',quality_total:mode==='launch'?(strongPrimary?new Set([...strongRows,...legacySecondary].map(x=>String(x.stock_id))).size:launchRows.length):null,prior_model_date:previousCandidateModelDay||null,prior_observe_count:mode==='launch'?launchRows.filter((x:any)=>String(x.as_of||'')===previousCandidateModelDay).length:0,has_more:mode==='launch'&&(strongPrimary?new Set([...strongRows,...legacySecondary].map(x=>String(x.stock_id))).size>selected.length:launchRows.length>ranked.length),observation_only:true,observation_launch:observationLaunch,observation_entry:observationEntry,observation_followups:observationFollowups,scout_observations:(mode==='launch'||mode==='monitor'?scoutObservations:[]),scout_policy:'shan-chuan-passive-first-bar-no-buy-no-extra-scan',observation_rule:'historical_snapshot_passive_watch_only_no_buy',launch_counts:launchCounts,progress:{total_stocks:total,scanned_recent:freshCount,scanned_recent_estimated:freshCountEstimated,scanned_fresh:latestCount,percent:latestPercent,latest_as_of:latestAsOf,latest_count:latestCount,latest_percent:latestPercent,latest_complete:total>0&&latestCount>=total*.98,cursor:state.cursor_pos??0,last_batch_at:state.last_batch_at,last_cycle_at:state.last_cycle_at,last_error:state.last_error,complete_cycle:!!state.last_cycle_at},stage_counts:stageCounts,industry_leaders:industryLeaders,picks:liveRanked,strong_selection:{version:'2026-11-30-strong-selection-v1',primary:strongPrimary,as_of:latestAsOf,sample_size:strongSelection.sample,industry_groups:strongSelection.industry_coverage,benchmark:strongSelection.benchmark,candidate_count:strongRows.length,pullback_count:strongRows.filter((x:any)=>x.metrics.strong_selection.kind==='strong_pullback').length,breakout_count:strongRows.filter((x:any)=>x.metrics.strong_selection.kind==='strong_breakout').length,trend_count:strongRows.filter((x:any)=>x.metrics.strong_selection.kind==='strong_trend_watch').length,entry_permission_unchanged:true},filters:{min_daily_volume_lots_for_A:1000,bc_stage_exempt_from_daily_volume_display_filter:true,bc_low_volume_shown_as_warning:true,launch_candidate_exempt_from_daily_volume_display_filter:true,launch_candidate_rule:'2026-10-06：MA10/20/60齊揚且股價站上三線；發動前哨距20日前高約5%內；首根首次突破20日前高＋紅K＋量達20日均量1倍＋漲幅<=8%即抓；三線糾結<=8%只加分不淘汰；V5作後續二次確認。',v5_formal_liquidity_unchanged:true,exact_symbol_search_exempt:true,holdings_exempt_via_exact_search:true},entry_validation:{status:'hold',run_id:'2ead7e08-ce77-4c7b-acf3-58437e66b209',reason:'2025+樣本外回測未通過正期望門檻',formal_entry_enabled:false},notes:{A:'低階候選',B:'結構轉強標籤',C:'回踩再攻標籤',WATCH:'發動雷達可先於B/C出現'},disclaimer:'研究型選股模型，僅供研究參考，不構成投資建議。'});
 });
