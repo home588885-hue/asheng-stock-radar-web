@@ -1994,6 +1994,9 @@ h1 {
       };
       const cQuoteReadWindow=()=>taipeiMarketState().open||cPostCloseWindow();
       const cPostCloseQuoteAttempted=new Set();
+      const cPostCloseAttempts=new Map();
+      let quoteAttemptDay='';
+      const resetQuoteAttemptDay=()=>{const day=todayQuoteDate();if(day!==quoteAttemptDay){quoteAttemptDay=day;cPostCloseQuoteAttempted.clear();cPostCloseAttempts.clear();liveQuoteRequestAt.clear();}};
       window.getLiveQuotes = async items => {
         // Associate this async request with its originating tab, not whatever
         // tab happens to be active when the C response eventually arrives.
@@ -2016,10 +2019,16 @@ h1 {
         }
         // Do not spend additional Supabase requests on recently queried holdings.
         // Missing trades use only a short failure backoff; no stale price is invented.
+        resetQuoteAttemptDay();
         const now = Date.now();
         const postClose=cPostCloseWindow();
         const pending = unique.filter(item => {
-          if(postClose)return !cPostCloseQuoteAttempted.has(item.stock_id);
+          if(postClose){
+            const done=liveQuoteCache.get(item.stock_id);
+            if(validTodayQuote(done)&&done.post_close_checked===true&&/^13:30(?::[0-5][0-9])?$/.test(String(done.quote_time||'')))return false;
+            const attempts=cPostCloseAttempts.get(item.stock_id)||0;
+            return attempts<3&&now-(liveQuoteRequestAt.get(item.stock_id)||0)>=180000;
+          }
           const last = liveQuoteRequestAt.get(item.stock_id) || 0;
           if (!last) return true;
           const cached = liveQuoteCache.get(item.stock_id);
@@ -2032,7 +2041,7 @@ h1 {
         const results = await Promise.all(chunks.map(async chunk => {
           for(const item of chunk){
             liveQuoteRequestAt.set(item.stock_id,Date.now());
-            if(postClose)cPostCloseQuoteAttempted.add(item.stock_id);
+            if(postClose){cPostCloseQuoteAttempted.add(item.stock_id);cPostCloseAttempts.set(item.stock_id,(cPostCloseAttempts.get(item.stock_id)||0)+1);}
           }
           try {
             const symbols = chunk.map(item => `${item.stock_id}:${item.market || 'tse'}`).join(',');
@@ -9504,7 +9513,12 @@ h1 {
         const archive=secondary.length||history.length
           ?'<section class="box" data-stable-key="strong-history"><details data-entry-fold="strong-history"><summary style="cursor:pointer">其他觀察／舊前哨紀錄（'+(secondary.length+history.length)+' 檔，展開查看）</summary>'+renderItems(secondary)+history.map(x=>launchScoutOnlyHtml(x)).join('')+'</details></section>':'';
         const prelim=strongPreliminary.filter(x=>!holdings.has(String(x.stock_id||''))&&!launchDisplayedIds.has(String(x.stock_id||'')));
-        const preliminaryHtml=prelim.length?'<section class="box" data-stable-key="strong-preliminary"><b>🔎 官方行情初篩｜'+prelim.length+' 檔待完整模型確認</b><p>已使用最新官方日K及既有歷史快取。此區不具試單資格、不額外抓即時價。</p>'+prelim.map(x=>'<div style="padding:9px 0;border-bottom:1px solid var(--line,#ddd)"><b>'+esc(x.stock_id+' '+x.stock_name)+'</b>　'+esc(x.status==='history_pending'?'歷史待核對':'完整模型待核對')+'<br><small>20日報酬 '+num(x.return20_pct,2)+'%｜強度前 '+num(100-Number(x.rank20_pct),1)+'%｜MA20乖離 '+num(x.bias20_pct,2)+'%｜日K '+esc(x.as_of)+'</small></div>').join('')+'</section>':'';
+        const preliminaryHtml=prelim.length?'<section class="box" data-stable-key="strong-preliminary"><b>🔎 官方行情初篩｜'+prelim.length+' 檔待完整模型確認</b><p>盤中成交與主名單同步更新；此區不具試單資格。</p>'+prelim.map(x=>{
+          const id=String(x.stock_id),incoming=quoteMap?.get(id),cached=liveQuoteCache.get(id);
+          const q=validTodayQuote(incoming)?incoming:validTodayQuote(cached)?cached:null;
+          const shown=quoteDisplayState(q,{as_of:x.as_of,metrics:{close:x.close}});
+          return '<div style="padding:9px 0;border-bottom:1px solid var(--line,#ddd)" data-preliminary-stock="'+esc(id)+'"><b>'+esc(id+' '+x.stock_name)+'</b>　'+esc(x.status==='history_pending'?'歷史待核對':'完整模型待核對')+'<br><b>'+num(shown.value,2)+'</b>　<small>'+esc(shown.label)+' '+esc(q?shown.moment:x.as_of)+'</small><br><small>20日報酬 '+num(x.return20_pct,2)+'%｜強度前 '+num(100-Number(x.rank20_pct),1)+'%｜模型MA20乖離 '+num(x.bias20_pct,2)+'%</small></div>';
+        }).join('')+'</section>':'';
         return (primary.length?renderItems(primary):'<section class="box" data-stable-key="strong-empty">目前沒有通過完整模型確認的強勢候選。</section>')+preliminaryHtml+archive;
       };
       const recoveryPattern = (item, quote) => {
@@ -9669,7 +9683,7 @@ h1 {
 
       async function refreshSimpleQuotes() {
         if (stage !== 'LAUNCH' || document.hidden
-          || (!liveBasePicks.length && !scoutOnlyLaunchRows().length)) return;
+          || (!liveBasePicks.length && !strongPreliminary.length && !scoutOnlyLaunchRows().length)) return;
         if (!marketBridgeReady() && cQuoteReadWindow()) await configureCloudflareMarketBridge();
         const renderNavToken = navigationSeq;
         const renderStage = stage;
@@ -9686,7 +9700,7 @@ h1 {
           return;
         }
         const market = taipeiMarketState();
-        if (!market.open && !(market.weekday && market.totalMinutes > 810)) {
+        if (!cQuoteReadWindow()) {
           $('#note').textContent = strongSummaryText(liveBasePicks.filter(item=>launchQualityState(item).keep))+'｜目前非盤中';
           return;
         }
@@ -9696,7 +9710,7 @@ h1 {
           // client deduplicates targets and retains its 30-symbol batches.
           const quoteTargets=[...liveBasePicks.map(item=>({
             stock_id:String(item.stock_id),market:String(item.market||'')
-          })),...scoutHistoryQuoteTargets()];
+          })),...strongPreliminary.filter(x=>!holdings.has(String(x.stock_id||''))).map(x=>({stock_id:String(x.stock_id),market:String(x.market||'')}))];
           const payload = await window.getLiveQuotes(quoteTargets);
           if (navigationSeq !== renderNavToken || stage !== renderStage) return;
           if (!payload?.ok) throw new Error('live_quote_failed');
@@ -9735,13 +9749,13 @@ h1 {
               return true;
             });
 
-          const liveQuoteMap=new Map(rows.map(row=>[String(row.item.stock_id||''),row.quote]));
+          const liveQuoteMap=quoteMap;
           const liveLaunchItems=rows.map(row=>row.item);
           launchDisplayedIds=new Set(liveLaunchItems.map(item=>String(item.stock_id||'')));
           stableListRender(liveLaunchItems.length||strongPreliminary.length||scoutOnlyLaunchRows().length
             ?launchListHtml(liveLaunchItems,liveQuoteMap)
             :'<div class="box empty">目前沒有仍符合強勢股觀察條件的股票；過熱或轉弱會移出。</div>',{quoteUpdate:true});
-          const quoteTimes = rows.map(row => row.quote?.quote_time).filter(Boolean);
+          const quoteTimes = [...quoteMap.values()].map(q=>q?.quote_time).filter(Boolean);
           const latestQuote = quoteTimes.length ? quoteTimes.sort().at(-1) : '-';
           const missing=liveBasePicks.filter(item=>!quoteMap.has(String(item.stock_id))).map(item=>String(item.stock_id)).slice(0,9);
           const requestedCount=new Set(quoteTargets.map(item=>String(item.stock_id))).size;
@@ -10879,6 +10893,7 @@ h1 {
             return;
           }
           cPostCloseQuoteAttempted.clear();
+          cPostCloseAttempts.clear();liveQuoteRequestAt.clear();
           cQuoteLastCheck={status:'尚未請求',at:'',returned:0,valid:0};
           cQuoteCoverage={requested:0,valid:0,at:null};
           if(stage==='HOLDING'&&holdingManualQuoteRefresh)await holdingManualQuoteRefresh();
@@ -10992,6 +11007,10 @@ h1 {
         // Existing overnight model snapshots can become outdated while a tab
         // stays open. Recheck only after a foreground user action and a 6h gap.
         // This does NOT start a new scheduled scan or increase the 3-min C ticker.
+        if(cQuoteReadWindow()){
+          if(stage==='LAUNCH')void refreshSimpleQuotes();
+          else if(stage==='ENTRY')void refreshLiveQuotes();
+        }
         const refreshGap = 6*60*60*1000;
         if (stage === 'ENTRY' && lastEntryPoolRefreshAt>0
             && now-lastEntryPoolRefreshAt>=refreshGap && !entryPoolRefreshing) {
