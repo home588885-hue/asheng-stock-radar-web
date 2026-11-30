@@ -2148,7 +2148,7 @@ h1 {
           localStorage.setItem(LAUNCH_DATA_CACHE_KEY, JSON.stringify({ saved_at:Date.now(), data:compact }));
         } catch (error) {}
       };
-      const ENTRY_POOL_CACHE_KEY = 'asheng-entry-pool-v12-strong-entry';
+      const ENTRY_POOL_CACHE_KEY = 'asheng-entry-pool-v13-strong-entry-locked';
       const readEntryPoolCache = () => {
         try {
           const cached = JSON.parse(localStorage.getItem(ENTRY_POOL_CACHE_KEY) || 'null');
@@ -4901,9 +4901,11 @@ h1 {
       // Entry radar is night-snapshot-only; the old intraday 12-minute gate is retired.
       // Never turn an EOD candidate into a live buy instruction based on a page timer.
       // The S launch API owns the formal strategy approval; no approval = no green entry.
+      let strongEntryPolicyReady=false;
       let formalEntryValidation={enabled:false,status:'unknown',reason:'尚未取得策略驗證結果'};
       const syncFormalEntryValidation = data => {
         const check=data?.entry_validation||{};
+        strongEntryPolicyReady=data?.strong_selection?.entry_policy_version==='2026-11-30-strong-entry-v2'&&check.policy_version==='2026-11-30-strong-entry-v2'&&check.research_trial_enabled===true;
         const status=String(check.status||'unknown');
         formalEntryValidation={enabled:check.formal_entry_enabled===true && status==='pass',
           status,reason:String(check.reason||'目前未開放正式進場')};
@@ -5712,7 +5714,7 @@ h1 {
           ...add(labels.eodTrialRows,taipeiMarketState().open
             ?'🟠 早期試單候選｜盤中待核對・非買點':'🟠 早期試單候選｜下個交易日核對・非買點'),
           ...add(labels.boxFirstRows,'🎯 強勢突破候選｜第一根待確認・非買點'),
-          ...add(labels.focusRows,'🔎 早期試單研究｜條件待核對・非買點'),
+          ...add(labels.focusRows,'🟡 強勢候選｜條件待核對・非買點'),
           ...add(labels.signalRows,'🟠 訊號待核對｜非買點'),
           ...add(labels.eodTrackRows,'📌 已起漲追蹤｜非買點'),
           ...add(labels.reclaimRows,'🟡 MA10／MA20回踩｜非買點'),
@@ -5763,9 +5765,9 @@ h1 {
         const persistent=groupedEntrySavedWatches(shown);
         const groups=[
           compactEntryGroupHtml('today','🟠 可以試單／🟢 技術買進／正式買點',
-            '研究型綠色未通過樣本外驗證；與V5正式買進分開',today,{open:true,alwaysShow:true}),
+            '強勢股研究型試單；正式買點須獨立績效驗證',today,{open:true,alwaysShow:true}),
           compactEntryGroupHtml('tracking','⚡ 強攻觀察與候選',
-            '第一根、回踩與跨日觀察合併，僅供明日研究（非買點）',
+            '強勢回檔、突破、趨勢觀察；未達盤中量價門檻不是買點',
             uniqueWatch,{open:true,extraHtml:persistent.savedHtml,extraCount:persistent.savedCount,alwaysShow:true}),
           compactEntryGroupHtml('risk','⚪ 暫不考慮',
             '暫不新買、等回踩或重新確認',
@@ -6478,7 +6480,7 @@ h1 {
               ||(row.action?.phase==='confirmed'&&row.action?.buyable===true
                 &&formalEntryValidation.enabled))).map(row=>rowId(row)));
         const boxFirstRows=byRank([...b.focus,...b.signal,...b.eod]
-          .filter(row=>!actionableIds.has(rowId(row))&&boxFirstBreakoutReady(row.item)));
+          .filter(row=>!strongSelectionMeta(row.item)&&!actionableIds.has(rowId(row))&&boxFirstBreakoutReady(row.item)));
         const boxFirstIds=new Set(boxFirstRows.map(row=>rowId(row)));
         const passiveFocus=byRank(b.focus.filter(row=>!actionableIds.has(rowId(row))
           &&!boxFirstIds.has(rowId(row))));
@@ -6860,6 +6862,7 @@ h1 {
           return wait('🟡 均線資料不足','等待有效日K');
         if(p<ma20)return wait('🔴 跌破MA20｜暫不進場','現價低於月線，等重新轉強',{phase:'blocked',rank:5});
         if(!chasePass(item,p)||p/ma20>1.12)return wait('🔵 乖離過高｜等回踩','保留原分級防追高及12%上限',{rank:20});
+        if(!strongEntryPolicyReady)return wait('🟡 強勢候選｜策略版本待確認','只接受最新強勢進場政策，禁止舊版試單');
         if(!quoteFreshForTrial(q))return wait('🟡 '+strongSelectionLabel(item),'等當日5分鐘內有效成交');
         const open=Number(q.open),prev=Number(q.prev_close??close),high=Number(q.high),lots=Number(q.volume_lots),avg=Number(m.avg_volume_20_lots);
         const frac=marketFraction(q.quote_time),pace=lots/Math.max(1,avg*frac);
@@ -8451,6 +8454,10 @@ h1 {
       const actionDecision = (item, quote = null) => {
         const metrics = item.metrics || {};
         const holding = holdings.get(String(item.stock_id));
+        if(!holding&&stage==='ENTRY'){
+          const a=strongEntryDecision(item,quote);
+          return {className:a.phase==='blocked'?'live-late':a.phase==='trial'?'live-warm':'live-wait',title:a.text,detail:a.detail,extra:'強勢進場新版｜研究型試單非正式買點；不自動下單'};
+        }
         const qPrice = Number(quote?.price); const price = quote && Number.isFinite(qPrice) && qPrice > 0 ? qPrice : Number(metrics.close);
         const ma10 = Number(metrics.ma10);
         const ma20 = Number(metrics.ma20);
@@ -9893,7 +9900,7 @@ h1 {
             if(navigationSeq!==renderNavToken||stage!==renderStage)return;
             stableListRender(simplifiedEntryHtml()
               +'<div class="box empty">今日新版候選尚在補算，已保存追蹤在上方第二區；不可把昨日訊號當今天試單。</div>',{force:true});
-            $('#note').textContent = '只顯示新版山川候選；待原夜間掃描陸續補算，不能把尚未重算當成零訊號。';
+            $('#note').textContent = '只顯示最新版強勢股候選；不回退舊策略，待夜間模型補算。';
             setCandidateSummary('bCount', 0, '最近完整日K追蹤名單');
           }
           return;
@@ -10084,12 +10091,12 @@ h1 {
 
       const entrySourceUrl = (base, params) => base + (String(base).includes('?') ? '&' : '?') + params.toString();
       const loadEntrySourcePair = async () => {
-        const params=new URLSearchParams({limit:'100',fresh_hours:'144',mode:'monitor',view_policy:'strong_entry_20261130_v2'});
+        const params=new URLSearchParams({limit:'100',fresh_hours:'144',mode:'monitor',view_policy:'strong_entry_20261130_v2_locked'});
         let launchData=null;
         try{
           const result=await fetchSharedModelSnapshot(entrySourceUrl(API,params),15000);
           const d=result?.data;
-          if(result?.response?.ok&&d?.ok&&isLockedRulePayload(d)&&d.strong_selection?.version==='2026-11-30-strong-selection-v1'&&d.strong_selection.primary===true)launchData=d;
+          if(result?.response?.ok&&d?.ok&&isLockedRulePayload(d)&&d.strong_selection?.version==='2026-11-30-strong-selection-v1'&&d.strong_selection.primary===true&&d.strong_selection.entry_policy_version==='2026-11-30-strong-entry-v2'&&d.entry_validation?.policy_version==='2026-11-30-strong-entry-v2')launchData=d;
         }catch{}
         if(launchData?.progress)latestScanProgress=launchData.progress;
         overnightPassiveResearch=[];
