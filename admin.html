@@ -6825,9 +6825,25 @@ h1 {
       const isActiveLaunchItem = item =>
         String(item?.as_of||'')===expectedSignalDataDate() &&
         modelLaunchPhase(item)==='ACTIVE' && !holdings.has(String(item?.stock_id||''));
+      const strongSelectionMeta = item => {
+        const m=item?.metrics?.strong_selection;
+        return item?.__strong_candidate===true&&m?.version==='2026-11-30-strong-selection-v1'&&m?.candidate_only===true&&['strong_pullback','strong_breakout','strong_trend_watch'].includes(m.kind)?m:null;
+      };
+      const strongSelectionRank = item => {
+        const m=strongSelectionMeta(item);
+        return m?({strong_pullback:300,strong_breakout:200,strong_trend_watch:100}[m.kind]+Number(m.score||0)/100):0;
+      };
+      const strongSelectionLabel = item => {
+        const m=strongSelectionMeta(item);
+        return m?({strong_pullback:'強勢回檔轉強',strong_breakout:'強勢突破',strong_trend_watch:'強勢趨勢觀察'}[m.kind]+'｜'+Number(m.score||0)+'分｜盤後候選，非買點'):'';
+      };
       const launchQualityState = item => {
         // Personal holdings are managed exclusively in 已買進.
         if (holdings.has(String(item?.stock_id||''))) return {keep:false,rank:0,className:'held',label:'📌 已買進'};
+        if(strongSelectionMeta(item)){
+          if(String(item.as_of||'')!==expectedSignalDataDate()||!recentModelForDisplay(item))return {keep:false,rank:0,className:'stale',label:'舊日K強勢候選｜等待更新'};
+          return {keep:true,rank:strongSelectionRank(item),className:'near-turn-monitor',label:strongSelectionLabel(item)};
+        }
         if(item?.__passive_monitor===true){
           return passiveRadarWatchEligible(item)&&item.__observation_kind==='ma10_pending_ma20_supported'
             ?{keep:true,rank:1,className:'near-turn-monitor',label:passiveWatchDescription(item,bestTodayQuote(null,String(item.stock_id||''))).label}
@@ -7636,7 +7652,10 @@ h1 {
             '%｜有效股票數重掃不會增加。';
           if (stage === 'LAUNCH') {
             const combined = data.combined_counts || {};
-            $('#note').textContent = `🔥 候選／轉強 ${combined.total || 0}｜🔥底部確認 ${combined.bottom_confirmed || 0}｜🌱底部型態 ${combined.bottom_base || 0}｜回踩再攻 ${combined.c || 0}｜趨勢轉強 ${combined.b || 0}｜優先找起漲早期與再攻機會。`;
+            const strength=data.strong_selection;
+            $('#note').textContent = strength?.primary===true
+              ?`強勢股雷達｜回檔轉強 ${strength.pullback_count||0}｜強勢突破 ${strength.breakout_count||0}｜趨勢觀察 ${strength.trend_count||0}｜比較樣本 ${strength.sample_size||0} 檔｜候選不等於買點`
+              :`🔥 候選／轉強 ${combined.total || 0}｜🔥底部確認 ${combined.bottom_confirmed || 0}｜🌱底部型態 ${combined.bottom_base || 0}｜回踩再攻 ${combined.c || 0}｜趨勢轉強 ${combined.b || 0}｜優先找起漲早期與再攻機會。`;
           }
           const actionableSignals = new Set(['highwin', 'v5buy']);
           // 發動前先把股票畫出來，不等待逐檔K棒重算。新版切換時舊資料很多，
@@ -7660,6 +7679,8 @@ h1 {
           const signalRank = { highwin: 12, v5buy: 10, first: 6, add: 5, early: 4, position: 3, attack: 2, scout: 1 };
           const rankedPicks = [...picks].sort((a, b) => {
             if (stage === 'LAUNCH') {
+              const strengthDiff=strongSelectionRank(b)-strongSelectionRank(a);
+              if(strengthDiff)return strengthDiff;
               const volumeDiff=radarVolumePriority(b).rank-radarVolumePriority(a).rank;
               if(volumeDiff)return volumeDiff;
               const qualityDiff = launchQualityState(b).rank - launchQualityState(a).rank;
@@ -9345,6 +9366,7 @@ h1 {
             ?radarWatchAttentionState(item,q).label
           :risk?.kind==='position'?String(risk.text||'🔵 位置偏高｜等回踩')
           :q&&ma20>0&&price<ma20?'🟠 今日已知成交低於MA20｜等待重新轉強（非買點）'
+          :strongSelectionMeta(item)?strongSelectionLabel(item)
           :preScout.eligible?radarPreBreakoutState(item,q).label
           :early?'🌱 早期轉強｜優先追蹤，不可直接試單'
           :ma10Preliminary?'🟡 MA10初步轉強｜進場區待確認（非試單）'
@@ -9384,7 +9406,7 @@ h1 {
       };
       const launchListHtml = (items,quoteMap=null) => {
         const sorted=[...items].sort((a,b)=>
-          radarVolumePriority(b,quoteMap?.get(String(b.stock_id||''))).rank
+          strongSelectionRank(b)-strongSelectionRank(a)||radarVolumePriority(b,quoteMap?.get(String(b.stock_id||''))).rank
           -radarVolumePriority(a,quoteMap?.get(String(a.stock_id||''))).rank
           ||launchQualityState(b).rank-launchQualityState(a).rank);
         launchDisplayedIds=new Set(sorted.map(item=>String(item.stock_id||'')));
@@ -9595,6 +9617,11 @@ h1 {
             .filter(row => {
               const item=row.item, q=validTodayQuote(row.quote) ? row.quote : null;
               if (!launchQualityState(item).keep) return false;
+              if(strongSelectionMeta(item)){
+                if(!q)return true;
+                const p=Number(q.price),ma=Number(item.metrics?.ma20);
+                return p>0&&ma>0&&p>=ma&&!chaseOver(item,p);
+              }
               if(item?.__passive_monitor===true||item?.__observation_only===true)return true;
                // The same S-active model candidate stays visible when C price breaks out.
               if (isActiveLaunchItem(item)) return true;
