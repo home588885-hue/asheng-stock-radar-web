@@ -1307,7 +1307,7 @@ h1 {
     <div id="app" style="display:none">
       <div class="wrap">
         <h1>📈 阿勝底部起漲雷達｜管理員</h1>
-        <p class="lead">三種決策：🟢 可以試單｜⚡ 強攻觀察｜⚪ 暫不考慮。點開才看技術細節；已買進另保留原停損、停利與警戒判斷。</p>
+        <p class="lead">強勢股策略：🟠 研究型試單｜🟡 強勢觀察｜🔴 風險警戒。點開才看技術細節；已買進另保留原停損、停利與警戒判斷。</p>
 
         <section class="box">
           <div class="stats">
@@ -1950,6 +1950,7 @@ h1 {
       // Quote existing authenticated saved watches and signed S research observations.
       // This only expands C quote targets. No additional S reads or buy signals.
       const entryQuoteFollowups = () => {
+        if(stage==='ENTRY')return []; // Legacy saved watches are history only; no extra live calls.
         if(stage!=='ENTRY')return [];
         const byId=new Map();
         const add=item=>{
@@ -2147,13 +2148,13 @@ h1 {
           localStorage.setItem(LAUNCH_DATA_CACHE_KEY, JSON.stringify({ saved_at:Date.now(), data:compact }));
         } catch (error) {}
       };
-      const ENTRY_POOL_CACHE_KEY = 'asheng-entry-pool-v11-strong-selection';
+      const ENTRY_POOL_CACHE_KEY = 'asheng-entry-pool-v12-strong-entry';
       const readEntryPoolCache = () => {
         try {
           const cached = JSON.parse(localStorage.getItem(ENTRY_POOL_CACHE_KEY) || 'null');
           if (!cached || !Array.isArray(cached.items) || !cached.items.length) return [];
           if (!cached.saved_at || Date.now() - Number(cached.saved_at) > 5 * 86400000) return [];
-          return cached.items.filter(recentModelForDisplay);
+          return cached.items.filter(item=>strongSelectionMeta(item)&&recentModelForDisplay(item));
         } catch (error) { return []; }
       };
       const writeEntryPoolCache = items => {
@@ -2647,11 +2648,11 @@ h1 {
       // Shared S model snapshots ONLY. Never alter Cloudflare quotes or private holdings.
       const sharedModelSnapshots=new Map(), sharedModelInFlight=new Map();
       // Session-only persistence avoids refetch on reload; portfolio/C quotes stay separate.
-      const SHARED_MODEL_STORAGE_PREFIX='asheng-s-model-v3-strong:';
+      const SHARED_MODEL_STORAGE_PREFIX='asheng-s-model-v4-strong-entry:';
       // Only already-authorized, public-market EOD candidate payloads; never cache
       // a membership response, a JWT, holding details or Cloudflare quotes.
       // Account namespace prevents accidental sharing in a multi-login device.
-      const SHARED_MODEL_CROSS_TAB_PREFIX='asheng-s-model-public-v2-strong:'+portfolioId+':';
+      const SHARED_MODEL_CROSS_TAB_PREFIX='asheng-s-model-public-v3-strong-entry:'+portfolioId+':';
       const availableModelStorages=()=>{
         const stores=[];
         try{stores.push([sessionStorage,SHARED_MODEL_STORAGE_PREFIX]);}catch(error){}
@@ -3707,7 +3708,7 @@ h1 {
           keep_candidate:true,buyable:false,trialable:false
         };
         const highRebreak=highPositionRebreakWatchState(item,quote);
-        if(chaseOver(item,price) || (Number.isFinite(pos)&&pos>=85&&!highRebreak.eligible)) return {
+        if(chaseOver(item,price) || (!strongSelectionMeta(item)&&Number.isFinite(pos)&&pos>=85&&!highRebreak.eligible)) return {
           kind:'position',key:'wait',rank:10,className:'wait',
           text:highRebreak.eligible?'⚡ 前日二次突破候選｜現價高乖離禁追':'🔵 趨勢仍在｜位置偏高等回踩',
           detail:highRebreak.eligible?highRebreak.detail:
@@ -4195,6 +4196,7 @@ h1 {
             detail:'模型 '+(modelDay||'日期不明')+'｜最新有效交易日 '+expected+'；不得當成今日新買點，等完整模型補齊',
             stale_model:true,keep_candidate:true};
         }
+        if(!holdings.has(String(item.stock_id))&&stage==='ENTRY')return strongEntryDecision(item,quote);
         const base=baseSimpleActionState(item,quote);
         if(holdings.has(String(item.stock_id)))return base;
         const entryRisk=newEntryRiskGate(item,quote);
@@ -4871,6 +4873,7 @@ h1 {
             +'樣本外正期望未通過，非正式V5買進，勿當成保證獲利'};
       };
       const guardBottomFirstAction=(item,quote,action)=>{
+        if(!holdings.has(String(item?.stock_id||''))&&stage==='ENTRY')return strongEntryDecision(item,quote);
         if(!action||!['trial','confirmed'].includes(String(action.phase||'')))return action;
         if(action.key==='early_recovery_trial'&&action.research_trial===true){
           const early=earlyRecoveryTrialState(item,quote),risk=newEntryRiskGate(item,quote);
@@ -4917,7 +4920,7 @@ h1 {
       };
       // ENTRY 12-minute quote-sampling audit (UI only). Reuse existing C polls;
       // never create/upgrade buy decisions or call C/S an extra time.
-      const ENTRY_SURVIVAL_PREFIX='asheng-entry-survival-v1-'+portfolioId+'-';
+      const ENTRY_SURVIVAL_PREFIX='asheng-entry-survival-v2-strong-'+portfolioId+'-';
       let entrySurvivalDay='',entrySurvivalRecords=new Map();
       const entrySurvivalMap=()=>{
         const day=todayQuoteDate();
@@ -5117,6 +5120,7 @@ h1 {
       };
 
       const entrySnapshotState = (item, baseAction, quote = null) => {
+        if(!holdings.has(String(item?.stock_id||'')))return strongEntryDecision(item,quote);
         if(!chaseModelReady(item))return {key:'legacy_chase_observe',rank:0,
           phase:'observe',className:'wait',stale_model:true,buyable:false,trialable:false,
           text:'⚪ 舊版防追高｜僅保留觀察',
@@ -6260,6 +6264,15 @@ h1 {
           const item=row.item||{},m=item.metrics||{},a=row.action||{};
           const date=String(item.as_of||''),q=validTodayQuote(row.quote)?row.quote:null;
           row={...row,quote:q};
+          if(strongSelectionMeta(item)){
+            const decision=strongEntryDecision(item,q);
+            const next={...row,action:decision};
+            if(decision.phase==='trial'&&decision.trialable===true){b.focus.push(next);return;}
+            if(decision.phase==='blocked'){b.blocked.push(next);return;}
+            if(decision.text.includes('乖離過高')){b.high.push(next);return;}
+            if(decision.stale_model){b.retained.push(next);return;}
+            b.focus.push(next);return;
+          }
           if(item.__passive_monitor===true){
             const follow=passiveWatchDescription(item,q);
             b.retained.push(safeRow(row,{key:'passive_breakout_watch',phase:'observe',
@@ -6829,6 +6842,45 @@ h1 {
       const strongSelectionMeta = item => {
         const m=item?.metrics?.strong_selection;
         return item?.__strong_candidate===true&&m?.version==='2026-11-30-strong-selection-v1'&&m?.candidate_only===true&&['strong_pullback','strong_breakout','strong_trend_watch'].includes(m.kind)?m:null;
+      };
+      const strongEntryDecision=(item,quote=null)=>{
+        const meta=strongSelectionMeta(item),m=item?.metrics||{},q=validTodayQuote(quote)?quote:null;
+        const base={key:'strong_entry_watch',phase:'observe',className:'scout',rank:60,buyable:false,trialable:false,live_quote_verified:false};
+        const wait=(text,detail,more={})=>({...base,text,detail,...more});
+        if(!meta||!unifiedRadarGeneration(item)||!chaseModelReady(item))
+          return wait('⚪ 舊策略／未驗證｜僅供歷史觀察','不使用舊底部或V5訊號產生新買點',{stale_model:true,rank:0});
+        if(String(item.as_of||'')!==expectedSignalDataDate())
+          return wait('⚪ 前次強勢股｜等待最新日K','模型 '+String(item.as_of)+'；舊資料不發新試單',{stale_model:true});
+        const risk=newEntryRiskGate(item,q);
+        if(risk?.kind==='hard'||risk?.kind==='momentum')
+          return wait(risk.text,risk.detail,{phase:risk.kind==='hard'?'blocked':'observe',rank:5});
+        const close=Number(m.close),ma5=Number(m.ma5),ma10=Number(m.ma10),ma20=Number(m.ma20),ma60=Number(m.ma60);
+        const p=q?Number(q.price):close;
+        if(![p,close,ma5,ma10,ma20,ma60].every(v=>Number.isFinite(v)&&v>0))
+          return wait('🟡 均線資料不足','等待有效日K');
+        if(p<ma20)return wait('🔴 跌破MA20｜暫不進場','現價低於月線，等重新轉強',{phase:'blocked',rank:5});
+        if(!chasePass(item,p)||p/ma20>1.12)return wait('🔵 乖離過高｜等回踩','保留原分級防追高及12%上限',{rank:20});
+        if(!quoteFreshForTrial(q))return wait('🟡 '+strongSelectionLabel(item),'等當日5分鐘內有效成交');
+        const open=Number(q.open),prev=Number(q.prev_close??close),high=Number(q.high),lots=Number(q.volume_lots),avg=Number(m.avg_volume_20_lots);
+        const frac=marketFraction(q.quote_time),pace=lots/Math.max(1,avg*frac);
+        const hi=Number(m.high20_prev);
+        const score=Number(meta.score);
+        if(![open,prev,high,lots,avg,frac,pace,score].every(Number.isFinite)||Math.min(open,prev,high,avg,frac)<=0)
+          return wait('🟡 當日量價資料不足','等有效成交量、開高價');
+        const priceLimit=priceLimitState(item,q);
+        if(priceLimit)return wait(priceLimit.label,'漲跌停不新增試單',{rank:5});
+        if(risk?.kind==='incomplete'||m.entry_candle_guard?.weak_after_breakout===true||m.holding_management?.strong_breakdown===true)
+          return wait('🟡 結構尚未確認','等多頭結構重新成立');
+        const bench=quoteFreshForTrial(benchmark0050Quote)?benchmark0050Quote:null;
+        const bp=Number(bench?.prev_close),relative=bench&&bp>0?(p/prev-Number(bench.price)/bp)*100:null;
+        if(relative!==null&&relative<-.8)return wait('🟡 相對0050動能偏弱','等待重新轉強');
+        const liquidity=avg>=500&&lots>=Math.max(100,Math.ceil(500*frac))&&lots/frac>=1000;
+        const rebound=p>=Math.max(ma5,ma10,ma20,ma60)&&p>=open&&p>=prev&&p>=high*.98;
+        const pullback=meta.kind==='strong_pullback'&&p/ma20<=1.08&&pace>=.65&&pace<=2.5;
+        const breakout=(meta.kind==='strong_breakout'||meta.kind==='strong_trend_watch')&&hi>0&&p>=hi&&p/ma20<=1.10&&pace>=1.2&&pace<=3;
+        if(score>=80&&liquidity&&rebound&&(pullback||breakout)&&p/prev<=1.06&&p/open<=1.055)
+          return {...base,key:pullback?'strong_pullback_trial':'strong_breakout_trial',phase:'trial',className:'trial',rank:100+score/100,trialable:true,live_quote_verified:true,research_trial:true,quality_version:'2026-11-30-strong-entry-v2',text:pullback?'🟠 強勢回檔轉強｜研究型小量試單':'🟠 強勢突破確認｜研究型小量試單',detail:'有效成交 '+num(p,2)+'｜量速 '+num(pace,2)+'倍｜MA20乖離 '+num((p/ma20-1)*100,2)+'%｜尚未通過獨立正期望驗證，非正式買點'};
+        return wait('🟡 強勢候選｜等待進場條件','需80分、守住短均線、當日轉強、量價確認及防追高；不因底部位階否決');
       };
       const strongSelectionRank = item => {
         const m=strongSelectionMeta(item);
@@ -9828,7 +9880,7 @@ h1 {
         const renderStage = stage;
         if (stage === 'ENTRY' && !liveBasePicks.length) {
           const cachedPool = readEntryPoolCache();
-          if (cachedPool.length) liveBasePicks = applyEntryEodCache(cachedPool)
+          if (cachedPool.length) liveBasePicks = buildEntryPool([],cachedPool)
           .filter(recentModelForDisplay);
         }
         if (!liveBasePicks.length) {
@@ -10025,99 +10077,24 @@ h1 {
           &&m.entry_candle_guard?.weak_after_breakout!==true
           &&m.holding_management?.strong_breakdown!==true;
       };
-      const buildEntryPool = (v5Picks = [], launchPicks = []) => {
-        // UI exclusivity: exclude only stocks actually supplied to the visible LAUNCH
-        // list; never hide a candidate absent from that source or change S selection.
-        const launchShownIds = new Set(launchPicks
-          .filter(item => launchQualityState(item).keep
-            && !firstBarFollowupEligible(item)
-            && !['ACTIVE','ENTRY'].includes(modelLaunchPhase(item)))
-          .map(item => String(item.stock_id || '')));
-        const merged = new Map();
-        // Retain at most eight previous genuine first-bar snapshots in local
-        // research-only watch. Replace with a newer signed source for the symbol.
-        // No extra S/C call, database write or scan; previous day cannot BUY.
-        readEntryPoolCache().filter(firstBarFollowupEligible)
-          .sort((a,b)=>String(b.as_of||'').localeCompare(String(a.as_of||'')))
-          .slice(0,8).forEach(item=>{
-            const id=String(item.stock_id||'');
-            merged.set(id,{...item,__observation_only:true,
-              __observation_zone:'entry',__first_bar_followup:true});
-          });
-        [...launchPicks, ...v5Picks].forEach(item => {
-          const key = String(item?.stock_id || '');
-          if (!key || holdings.has(key)) return;
-          const prev=merged.get(key);
-          const date=String(item?.as_of||''),prevDate=String(prev?.as_of||'');
-          const updatedAt=String(item?.scanned_at||''),prevUpdated=String(prev?.scanned_at||'');
-          if(!prev||date>prevDate
-            ||(date===prevDate&&(prev?.__observation_only===true||updatedAt>prevUpdated)))
-            merged.set(key,item);
-        });
-        const rankItem = item => {
-          // A verified box first-bar ranks before follow-on/retest tracking.
-          // A prepared box remains an observation target until an actual breakout.
-          if(boxFirstBreakoutReady(item))return 160;
-          if(firstBarFollowupEligible(item))
-            return item.__observation_only===true?108:155;
-          if(recentModelForDisplay(item)&&item?.metrics?.box_strategy?.discovery?.ready_watch===true)return 112;
-          if (!isEntryRadarItem(item))
-            return reclaimResearchSetup(item)?92:
-              (item?.metrics?.box_strategy?.discovery?.first_bar_today===true
-              ||item?.metrics?.shanchuan_v2?.quality?.all_confirmed===true)
-              ?82:(isNearMaTurnWatch(item)||maPullbackReclaimWatchState(item))?78:0;
-          if (item?.metrics?.bottom_start?.confirmed === true) return 130;
-          const entryState=String(item?.metrics?.trade_lifecycle?.entry?.state||'');
-          if (entryState==='formal_candidate') return 120;
-          if (entryState==='starter') return 110;
-          if (String(item?.metrics?.scan_intelligence?.effective_lifecycle||'')==='ACTIVE' || item?.metrics?.first_breakout20===true) return 105;
-          if (item?.metrics?.ma_cluster?.breakout_first_bar === true || item?.metrics?.ma_cluster?.breakout_detected_raw === true) return 105;
-          if (item?.metrics?.ma_cluster?.watch_ready === true) return 95;
-          if (item?.metrics?.launch_sequence?.second_buy_candidate === true || item?.metrics?.ma_cluster?.launch_sequence?.second_buy_candidate === true) return 90;
-          if (item?.metrics?.v5?.entry_confirmed === true) return 88;
-          if (item?.metrics?.v5?.pending_ready === true) return 84;
-          if (entryState==='near') return Math.min(104,80+Math.floor(radarWatchAttentionState(item).priority/7));
-          const watch=pullbackWatch.get(String(item?.stock_id||''));
-          if (watch?.active===true || item?.__pullback_watch===true) return 75;
-          return 0;
-        };
-        return [...merged.values()]
-          .filter(item=>recentModelForDisplay(item)&&rankItem(item)>0
-            &&(!launchShownIds.has(String(item.stock_id||''))||!!reclaimResearchSetup(item)))
-          .sort((a,b) => rankItem(b) - rankItem(a)
-            ||radarVolumePriority(b).rank-radarVolumePriority(a).rank
-            ||companyProfileState(b).rank - companyProfileState(a).rank)
-          .slice(0, 60);
-      };
+      const buildEntryPool = (_legacy=[], strongPicks=[]) => [...new Map(strongPicks
+        .filter(item=>strongSelectionMeta(item)&&recentModelForDisplay(item)&&!holdings.has(String(item.stock_id)))
+        .map(item=>[String(item.stock_id),item])).values()]
+        .sort((a,b)=>strongSelectionRank(b)-strongSelectionRank(a)).slice(0,60);
 
       const entrySourceUrl = (base, params) => base + (String(base).includes('?') ? '&' : '?') + params.toString();
       const loadEntrySourcePair = async () => {
-        const paramsV5 = new URLSearchParams({ limit:'100', fresh_hours:'144', mode:'monitor' });
-        const paramsLaunch = new URLSearchParams({ limit:'250', fresh_hours:'144', mode:'launch', view_policy:'strong_selection_20261130' });
-        const settled = await Promise.allSettled([
-          fetchSharedModelSnapshot(entrySourceUrl(V5_API, paramsV5), 15000),
-          fetchSharedModelSnapshot(entrySourceUrl(API, paramsLaunch), 15000),
-        ]);
-        const unwrap = settledItem => {
-          if (settledItem.status !== 'fulfilled') return null;
-          const value = settledItem.value;
-          if (!value?.response?.ok || !value?.data?.ok || !isLockedRulePayload(value.data)) return null;
-          if(value.data.candidate_generation!=='shanchuan-independent-v2')return null;
-          return value.data;
-        };
-        const v5Data=unwrap(settled[0]),launchData=unwrap(settled[1]);
-        // Display completeness of the source's latest complete-day models.
-        // This is informational; it cannot upgrade orange/green permission.
+        const params=new URLSearchParams({limit:'100',fresh_hours:'144',mode:'monitor',view_policy:'strong_entry_20261130_v2'});
+        let launchData=null;
+        try{
+          const result=await fetchSharedModelSnapshot(entrySourceUrl(API,params),15000);
+          const d=result?.data;
+          if(result?.response?.ok&&d?.ok&&isLockedRulePayload(d)&&d.strong_selection?.version==='2026-11-30-strong-selection-v1'&&d.strong_selection.primary===true)launchData=d;
+        }catch{}
         if(launchData?.progress)latestScanProgress=launchData.progress;
-        if(launchData){
-          ingestScoutObservations(launchData.scout_observations);
-          ingestSignedPrebreakoutRows(launchData.picks);
-          overnightPassiveResearch=(launchData.observation_followups||[])
-            .filter(item=>item.__observation_kind==='ma10_pending_ma20_supported'
-              &&passiveRadarWatchEligible(item)).slice(0,5);
-        }
+        overnightPassiveResearch=[];
         syncFormalEntryValidation(launchData);
-        return {v5Data,launchData};
+        return {v5Data:null,launchData};
       };
 
       async function refreshV5MonitorPool() {
@@ -10130,7 +10107,7 @@ h1 {
             return;
           }
           if (launchData) applyGlobalHeaderSummary(launchData);
-          let nextPool = applyEntryEodCache(await mergePullbackWatchItems(buildEntryPool(v5Data?.picks || [], launchData?.picks || [])))
+          let nextPool = buildEntryPool([],launchData?.picks||[])
               .filter(recentModelForDisplay);
           // Source temporarily returns an empty/partial model before EOD commit:
           // retain prior-date signed-v2 candidates for observation, never for buy.
@@ -10149,7 +10126,7 @@ h1 {
                 &&passiveRadarWatchEligible(item)).slice(0,5);
             const observed=[...historical,...breakoutFollowups];
             const ids=new Set(nextPool.map(item=>String(item.stock_id||'')));
-          nextPool=[...nextPool,...observed.filter(item=>!ids.has(String(item.stock_id||'')))];
+          nextPool=nextPool.filter(item=>!!strongSelectionMeta(item));
           liveBasePicks = nextPool;
           if(nextPool.some(recentModelForDisplay))writeEntryPoolCache(nextPool.filter(recentModelForDisplay));
           // Do not destroy the last verified cache on a transient empty response.
@@ -10173,7 +10150,7 @@ h1 {
           if (stage === 'ENTRY') {
             const cachedPool = readEntryPoolCache();
             if (cachedPool.length && !liveBasePicks.length) {
-              liveBasePicks = applyEntryEodCache(await mergePullbackWatchItems(cachedPool))
+              liveBasePicks = buildEntryPool([],cachedPool)
                 .filter(recentModelForDisplay);
               await refreshLiveQuotes();
             }
@@ -10209,7 +10186,7 @@ h1 {
               },180000);
               return;
             }
-            let nextPool = applyEntryEodCache(await mergePullbackWatchItems(buildEntryPool(v5Data?.picks || [], launchData?.picks || [])))
+            let nextPool = buildEntryPool([],launchData?.picks||[])
               .filter(recentModelForDisplay);
             if(!nextPool.length &&
                (launchData?.progress?.latest_complete!==true ||
@@ -10226,7 +10203,7 @@ h1 {
                 &&passiveRadarWatchEligible(item)).slice(0,5);
             const observed=[...historical,...breakoutFollowups];
             const ids=new Set(nextPool.map(item=>String(item.stock_id||'')));
-            nextPool=[...nextPool,...observed.filter(item=>!ids.has(String(item.stock_id||'')))];
+            nextPool=nextPool.filter(item=>!!strongSelectionMeta(item));
             liveBasePicks = nextPool;
             if(nextPool.some(recentModelForDisplay))writeEntryPoolCache(nextPool.filter(recentModelForDisplay));
             // Never erase last signed-v2 cache merely because a query returns zero.
