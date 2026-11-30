@@ -11061,7 +11061,7 @@ h1 {
 (function(){
 'use strict';
 const API='https://qexbtubfoyfsllaiecvv.supabase.co/functions/v1/asheng-official-eod-status';
-let lastStatus=0,lastQuotes=0,busy=false;
+let lastStatus=0,lastQuotes=0,busy=false,officialDay=null;
 const quotes=new Map();
 function banner(){
  let el=document.getElementById('asheng-official-eod-banner');if(el)return el;
@@ -11076,7 +11076,9 @@ async function status(){
  lastStatus=Date.now();const el=banner();if(!el)return;
  try{
   const r=await fetch(API,{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error();
-  const x=await r.json();if(!x.ok)throw Error();const fmt=v=>Number(v||0).toLocaleString('zh-TW');
+  const x=await r.json();if(!x.ok)throw Error();
+  if(x.as_of&&x.as_of!==officialDay){officialDay=x.as_of;quotes.clear();lastQuotes=0;}
+  const fmt=v=>Number(v||0).toLocaleString('zh-TW');
   el.textContent='官方收盤行情（非即時） '+(x.as_of||'未知日期')+'：'
    +fmt(x.official_price_count)+'／'+fmt(x.active_stocks)+' 檔'
    +'（上市 '+fmt(x.twse)+'、上櫃 '+fmt(x.tpex)+'）'
@@ -11088,7 +11090,7 @@ async function cards(){
  if(document.hidden||busy)return;
  const nodes=[...document.querySelectorAll('article.card[data-stock-id][data-model-as-of]')].slice(0,60);
  if(!nodes.length)return;
- if(lastQuotes&&Date.now()-lastQuotes>600000){quotes.clear();lastQuotes=Date.now();}
+ if(lastQuotes&&Date.now()-lastQuotes>90000){quotes.clear();lastQuotes=Date.now();}
  const missing=[...new Set(nodes.map(c=>c.getAttribute('data-stock-id')).filter(Boolean))].filter(id=>!quotes.has(id)).slice(0,50);
  if(missing.length){
   busy=true;
@@ -11100,9 +11102,13 @@ async function cards(){
   }catch{busy=false;return;}busy=false;
  }
  for(const c of nodes){
-  const q=quotes.get(c.getAttribute('data-stock-id'));if(!q?.as_of)continue;
+  const q=quotes.get(c.getAttribute('data-stock-id'));
   const meta=c.querySelector('.top .meta');if(!meta)continue;
   let lab=meta.querySelector('.asheng-official-eod-label');
+  if(!q?.as_of||(officialDay&&q.as_of<officialDay)){
+   if(lab)lab.remove();
+   continue;
+  }
   if(!lab){lab=document.createElement('small');lab.className='asheng-official-eod-label';lab.style.cssText='display:block;font-size:11px;margin-top:3px';meta.appendChild(lab);}
   const m=c.getAttribute('data-model-as-of')||'未確認';
   const v=Number(q.close_price),px=Number.isFinite(v)?v.toLocaleString('zh-TW',{maximumFractionDigits:4}):'-';
