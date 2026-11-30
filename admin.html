@@ -2303,7 +2303,7 @@ h1 {
           +'<details class="entry-mini" data-stock-key="'+esc(id)+'"'+(open?' open':'')+'>'
           +'<summary class="entry-mini-summary radar-compact-summary" aria-label="'+esc(id+' '+name+' '+kind.status)+'">'
           +'<span class="entry-mini-name"><strong>'+esc(id+' '+name)
-          +'</strong><small class="radar-simple-badge avoid">⚪ 暫不考慮</small></span>'
+          +'</strong><small class="radar-simple-badge wait">'+esc(kind.status)+'</small></span>'
           +'<span class="entry-mini-expand">展開</span>'
           +'<span class="radar-simple-prices"><span><small>'+esc(todayTrade?cLabel:'歷史 S 收盤（非即時）')+'</small><b>'+esc(todayTrade?cPrice:recordPrice)+'</b></span>'
            +'<span><small>突破觀察</small><b>待最新模型</b></span>'
@@ -9392,6 +9392,20 @@ h1 {
         const simple=radarSimpleView(item,q,launchDisplayAction,'launch',risk);
         const strongMeta=strongSelectionMeta(item);
         const strongTag=strongMeta?'<span class="signal-note" style="display:block;font-weight:700;color:inherit">'+esc(strongSelectionLabel(item))+'</span>':'';
+        if(strongMeta){
+          const livePrice=q?Number(q.price):null;
+          const liveBelow=q&&livePrice>0&&ma20>0&&livePrice<ma20;
+          const liveOver=q&&livePrice>0&&chaseOver(item,livePrice);
+          const hard=risk?.kind==='hard'||liveBelow;
+          const limit=priceLimitState(item,q);
+          simple.status=hard||limit?'avoid':'wait';
+          simple.pattern=false;
+          simple.label=limit?limit.label:hard?(liveBelow?'🔴 跌破MA20｜暫不進場':String(risk.text||'🔴 風控警戒'))
+            :liveOver?'🔵 乖離過高｜等回踩'
+            :risk?.kind==='momentum'?String(risk.text)
+            :risk?.kind==='position'?String(risk.text)
+            :!q?'🟡 強勢候選｜等即時確認':'🟡 強勢候選｜觀察進場位置';
+        }
         const detailed=item?.__passive_monitor===true
           ?'<div class="model-only-note">🟡 支撐追蹤，不是正式買點；請等待新版完整日K及C成交風控驗證。</div>'
             +card(item,{hideSignal:true,historicalObservation:true,quote:q,actionOverride:launchDisplayAction})
@@ -9420,8 +9434,13 @@ h1 {
           -radarVolumePriority(a,quoteMap?.get(String(a.stock_id||''))).rank
           ||launchQualityState(b).rank-launchQualityState(a).rank);
         launchDisplayedIds=new Set(sorted.map(item=>String(item.stock_id||'')));
-        return sorted.map(item=>launchMiniHtml(item,quoteMap?.get(String(item.stock_id||''))||null)).join('')
-          +scoutOnlyLaunchRows().map(x=>launchScoutOnlyHtml(x)).join('');
+        const primary=sorted.filter(item=>!!strongSelectionMeta(item));
+        const secondary=sorted.filter(item=>!strongSelectionMeta(item));
+        const history=scoutOnlyLaunchRows();
+        const renderItems=xs=>xs.map(item=>launchMiniHtml(item,quoteMap?.get(String(item.stock_id||''))||null)).join('');
+        const archive=secondary.length||history.length
+          ?'<section class="box" data-entry-group="strong-history"><details data-entry-fold="strong-history"><summary style="cursor:pointer">其他觀察／舊前哨紀錄（'+(secondary.length+history.length)+' 檔，展開查看）</summary>'+renderItems(secondary)+history.map(x=>launchScoutOnlyHtml(x)).join('')+'</details></section>':'';
+        return (primary.length?renderItems(primary):'<section class="box" data-entry-group="strong-empty">目前最新日K沒有符合強勢條件的候選；舊觀察不列為新選股。</section>')+archive;
       };
       const recoveryPattern = (item, quote) => {
         const metrics = item.metrics || {};
@@ -9627,11 +9646,7 @@ h1 {
             .filter(row => {
               const item=row.item, q=validTodayQuote(row.quote) ? row.quote : null;
               if (!launchQualityState(item).keep) return false;
-              if(strongSelectionMeta(item)){
-                if(!q)return true;
-                const p=Number(q.price),ma=Number(item.metrics?.ma20);
-                return p>0&&ma>0&&p>=ma&&!chaseOver(item,p);
-              }
+              if(strongSelectionMeta(item))return true; // Keep signed candidates visible; show actual risk, never grant entry permission.
               if(item?.__passive_monitor===true||item?.__observation_only===true)return true;
                // The same S-active model candidate stays visible when C price breaks out.
               if (isActiveLaunchItem(item)) return true;
