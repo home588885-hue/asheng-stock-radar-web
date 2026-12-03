@@ -5489,7 +5489,7 @@ h1 {
         const priceLabel=q&&quoteDisplayState(q,item).label.includes('13:30收盤成交')
           ?'13:30收盤成交價':q?'今日成交參考價':'S模型收盤價（非即時）';
         const html='<span class="radar-simple-prices" data-radar-simple-zone="'+esc(zone)+'">'
-          +'<span><small>'+esc(priceLabel)+'</small><b>'+esc(priceText)+'</b></span>'
+          +'<span data-sync-price="'+esc(String(item.stock_id||''))+'" data-sync-day="'+esc(q?String(q.quote_date||''):String(item.as_of||''))+'"><small>'+esc(q?quoteDisplayState(q,item).label+' '+quoteDisplayState(q,item).moment:priceLabel)+'</small><b>'+esc(priceText)+'</b></span>'
           +'<span><small>回測支撐／突破 '+esc(triggerText)+'</small><b>'+esc(support)+'</b></span>'
           +'<span><small>失效觀察（非停損）</small><b>'+esc(invalidText)+'</b></span>'
           +'</span><span class="radar-simple-one-liner">一句話：'+esc(line)+'</span>'
@@ -7557,7 +7557,7 @@ h1 {
         const quoteUi = quoteDisplayState(displayQuote, item);
         const priceLabel = displayQuote ? quoteUi.label : todayOnly ? quoteUi.label : '模型收盤';
         const priceValue = Number.isFinite(quoteUi.value) ? num(quoteUi.value, 2) : (todayOnly ? quoteUi.text : (Number.isFinite(displayClose) ? num(displayClose,2) : '-'));
-        const quickHtml = `<div class="quick-grid"><div><span>${priceLabel}</span><b>${priceValue}</b></div><div><span>技術＋籌碼</span><b>${combinedScore}</b></div><div><span>1年位階</span><b>${num(metrics.position_1y_pct)}%</b></div><div><span>5日/20日均量</span><b>${num(metrics.volume_5_20_ratio, 2)}x</b></div></div>`;
+        const quickHtml = `<div class="quick-grid"><div data-sync-price="${esc(item.stock_id)}" data-sync-day="${esc(displayQuote?String(displayQuote.quote_date||''):String(item.as_of||''))}"><span>${priceLabel}</span><b>${priceValue}</b></div><div><span>技術＋籌碼</span><b>${combinedScore}</b></div><div><span>1年位階</span><b>${num(metrics.position_1y_pct)}%</b></div><div><span>5日/20日均量</span><b>${num(metrics.volume_5_20_ratio, 2)}x</b></div></div>`;
         const hiddenModelHtml = `${launchQualityHtml}${precisionHtml}${warrant ? `<div class="signal-note">${warrant}</div>` : ''}${bottomHtml}${launchHtml}${launchSequenceHtml}${holding ? '' : guideHtml}`;
         const detailBody = `<div class="detail-body">${hiddenModelHtml}${v5Html}${chipHtml}${holding ? '' : liquidityHtml}${playbookHtml}<div class="metrics"><span class="pill">3年位階 ${num(metrics.position_3y_pct)}%</span><span class="pill">週K ${num(metrics.weekly_k)}｜${gradeText(weeklyKGrade(metrics.weekly_k))}</span><span class="pill">月K ${num(metrics.monthly_k)}｜${gradeText(monthlyKGrade(metrics.monthly_k))}</span><span class="pill">${backtestSignal(item)}</span>${metrics.backtest ? `<span class="pill">5日 ${num(metrics.backtest.win_rate_5d_pct)}%</span><span class="pill">20日 ${num(metrics.backtest.win_rate_20d_pct)}%</span>` : ''}</div><div class="why">${reasons}</div>${cautions ? `<div class="warn">${cautions}</div>` : ''}</div>`;
         const detailHtml = options.compactHolding && holding ? detailBody : `<details class="card-details"><summary>完整判斷與數據</summary>${detailBody}</details>`;
@@ -9320,7 +9320,7 @@ h1 {
               <span class="holding-mini-action ${tone}">${esc(actionLabel)}</span>
               <span class="holding-mini-expand">詳情</span>
               <span class="radar-simple-prices holding-simple-prices">
-                 <span><small>${esc(quoteDisplayState(live,item).label)}</small><b>${price!=null?esc(num(price,2)):'-'}</b></span>
+                 <span data-sync-price="${esc(id)}" data-sync-day="${esc(live?String(live.quote_date||''):String(item.as_of||''))}" data-sync-cost="${cost>0?esc(cost):''}"><small>${esc(quoteDisplayState(live,item).label)}</small><b>${price!=null?esc(num(price,2)):'-'}</b></span>
                  <span><small>持股成本</small><b>${cost>0?esc(num(cost,2)):'-'}</b></span>
                  <span><small>目前損益</small><b class="${holdingPnlClass(pnl)}">${pnl==null?'-':(pnl>0?'+':'')+esc(num(pnl,2))+'%'}</b></span>
                </span>
@@ -9359,7 +9359,7 @@ h1 {
               <span class="holding-mini-name"><strong>${esc(id)} ${esc(displayName||'')}</strong>${priceLimitTagHtml({stock_id:id},trade)}<small>持股已核對｜新版模型補算中</small></span>
               <span class="holding-mini-action ${stopHit?'exit':'warn'}">${stopHit?'🔴 -10%硬停損｜立即核對出場':'⚪ 模型待更新'}</span><span class="holding-mini-expand">詳情</span>
               <span class="radar-simple-prices holding-simple-prices">
-                 <span><small>今日成交</small><b>${todayPrice>0?esc(num(todayPrice,2)):'待確認'}</b></span>
+                 <span data-sync-price="${esc(id)}" data-sync-day="${esc(trade?String(trade.quote_date||''):'')}" data-sync-cost="${cost>0?esc(cost):''}"><small>${esc(trade?quoteDisplayState(trade).label+' '+quoteDisplayState(trade).moment:'成交待確認')}</small><b>${todayPrice>0?esc(num(todayPrice,2)):'待確認'}</b></span>
                  <span><small>持股成本</small><b>${Number.isFinite(cost)&&cost>0?esc(num(cost,2)):'-'}</b></span>
                  <span><small>目前損益</small><b class="${holdingPnlClass(pnl)}">${pnl==null?'待確認':(pnl>0?'+':'')+esc(num(pnl,2))+'%'}</b></span>
                </span>
@@ -9517,7 +9517,7 @@ h1 {
           const id=String(x.stock_id),incoming=quoteMap?.get(id),cached=liveQuoteCache.get(id);
           const q=validTodayQuote(incoming)?incoming:validTodayQuote(cached)?cached:null;
           const shown=quoteDisplayState(q,{as_of:x.as_of,metrics:{close:x.close}});
-          return '<div style="padding:9px 0;border-bottom:1px solid var(--line,#ddd)" data-preliminary-stock="'+esc(id)+'"><b>'+esc(id+' '+x.stock_name)+'</b>　'+esc(x.status==='expanded_watch'?String(x.reason||'強勢股觀察；不可試單'):x.status==='history_pending'?'歷史待核對':'完整模型待核對')+'<br><b>'+num(shown.value,2)+'</b>　<small>'+esc(shown.label)+' '+esc(q?shown.moment:x.as_of)+'</small><br><small>20日報酬 '+num(x.return20_pct,2)+'%｜強度前 '+num(100-Number(x.rank20_pct),1)+'%｜模型MA20乖離 '+num(x.bias20_pct,2)+'%</small></div>';
+          return '<div style="padding:9px 0;border-bottom:1px solid var(--line,#ddd)" data-preliminary-stock="'+esc(id)+'"><b>'+esc(id+' '+x.stock_name)+'</b>　'+esc(x.status==='expanded_watch'?String(x.reason||'強勢股觀察；不可試單'):x.status==='history_pending'?'歷史待核對':'完整模型待核對')+'<br><span data-sync-price="'+esc(id)+'" data-sync-day="'+esc(q?String(q.quote_date||''):String(x.as_of||''))+'"><b>'+num(shown.value,2)+'</b>　<small>'+esc(shown.label)+' '+esc(q?shown.moment:x.as_of)+'</small></span><br><small>20日報酬 '+num(x.return20_pct,2)+'%｜強度前 '+num(100-Number(x.rank20_pct),1)+'%｜模型MA20乖離 '+num(x.bias20_pct,2)+'%</small></div>';
         }).join('')+'</section>':'';
         return (primary.length?renderItems(primary):'<section class="box" data-stable-key="strong-empty">目前沒有通過完整模型確認的強勢候選。</section>')+preliminaryHtml+archive;
       };
@@ -10525,7 +10525,7 @@ h1 {
         let lastHoldingQuoteRequestAt = 0;
         const render = async () => {
           if (!holdingStillCurrent() || document.hidden || holdingQuoteRefreshing) return;
-          if (!items.length || typeof window.getLiveQuotes !== 'function') {
+          if (!symbols.length || typeof window.getLiveQuotes !== 'function') {
             stableListRender(holdingOverviewHtml(symbols.length,items.length,items)
               + items.map(item => holdingMiniHtml(item)).join('') + fallbackHtml);
             const freshCount = items.filter(item => String(item.as_of || '') === expectedSignalDataDate()
@@ -10538,15 +10538,15 @@ h1 {
             const quoteOpen = !document.hidden && marketBridgeReady() && cQuoteReadWindow();
             if (quoteOpen) lastHoldingQuoteRequestAt = Date.now();
             const payload = quoteOpen
-              ? await window.getLiveQuotes(items.map(item => ({ stock_id:String(item.stock_id), market:String(item.market || '') })))
-              : { ok:true,quotes:items.map(item => bestTodayQuote(null, item.stock_id)).filter(Boolean) };
+              ? await window.getLiveQuotes(baseResults.map(row => ({stock_id:String(row.symbol),market:String(row.item?.market||row.master?.market||holdings.get(String(row.symbol))?.market||'')})))
+              : { ok:true,quotes:symbols.map(symbol => bestTodayQuote(null,symbol)).filter(Boolean) };
             if (!payload?.ok) throw new Error('live_quote_failed');
             const quoteMap = new Map((payload.quotes || []).map(quote => [String(quote.stock_id || ''), quote]));
             stableListRender(holdingOverviewHtml(symbols.length,items.length,items) + items.map(item => {
               const quote = quoteMap.get(String(item.stock_id)) || null;
               if (quote) recordHoldingCloseWatch(item, quote);
               return holdingMiniHtml(item, quote);
-            }).join('') + fallbackHtml,{quoteUpdate:true});
+            }).join('') + baseResults.filter(row=>!row.item).map(row=>holdingPlaceholderHtml(row.symbol,'持股已保存；完整模型待補算。',false,quoteMap.get(String(row.symbol))||null,row.master?.stock_name||'')).join(''),{quoteUpdate:true});
             const freshCount = items.filter(item => String(item.as_of || '') === expectedSignalDataDate()
               &&unifiedRadarGeneration(item)).length;
             const absent=items.filter(item=>!quoteMap.has(String(item.stock_id))).map(item=>String(item.stock_id)).slice(0,9);
@@ -11088,31 +11088,51 @@ async function status(){
 }
 async function cards(){
  if(document.hidden||busy)return;
- const nodes=[...document.querySelectorAll('article.card[data-stock-id][data-model-as-of]')].slice(0,60);
- if(!nodes.length)return;
- if(lastQuotes&&Date.now()-lastQuotes>90000){quotes.clear();lastQuotes=Date.now();}
- const missing=[...new Set(nodes.map(c=>c.getAttribute('data-stock-id')).filter(Boolean))].filter(id=>!quotes.has(id)).slice(0,50);
+ const nodes=[...document.querySelectorAll('[data-sync-price]')];
+ const details=[...document.querySelectorAll('article.card[data-stock-id][data-model-as-of]')];
+ if(!nodes.length&&!details.length)return;
+ if(lastQuotes&&Date.now()-lastQuotes>90000){quotes.clear();lastQuotes=0;}
+ const ids=[...new Set([...nodes.map(c=>c.dataset.syncPrice),...details.map(c=>c.dataset.stockId)].filter(id=>/^[0-9A-Z.-]{2,12}$/.test(String(id||''))))];
+ const missing=ids.filter(id=>!quotes.has(id));
  if(missing.length){
   busy=true;
   try{
-   const r=await fetch(API+'?symbols='+encodeURIComponent(missing.join(',')),{cache:'no-store',signal:AbortSignal.timeout(8000)});
-   if(!r.ok)throw Error();const x=await r.json();if(!x.ok||!Array.isArray(x.quotes))throw Error();
-   const map=new Map(x.quotes.map(q=>[String(q.stock_id),q]));
-   missing.forEach(id=>quotes.set(id,map.get(id)||null));lastQuotes=Date.now();
+   for(let i=0;i<missing.length;i+=50){
+    const batch=missing.slice(i,i+50);
+    const r=await fetch(API+'?symbols='+encodeURIComponent(batch.join(',')),{cache:'no-store',signal:AbortSignal.timeout(8000)});
+    if(!r.ok)throw Error();const x=await r.json();if(!x.ok||!Array.isArray(x.quotes))throw Error();
+    const map=new Map(x.quotes.map(q=>[String(q.stock_id),q]));
+    batch.forEach(id=>quotes.set(id,map.get(id)||null));
+   }
+   lastQuotes=Date.now();
   }catch{busy=false;return;}busy=false;
  }
+ const fmt=v=>Number(v).toLocaleString('zh-TW',{maximumFractionDigits:4});
+ const day=v=>String(v||'').replace(/[^0-9]/g,'');
  for(const c of nodes){
-  const q=quotes.get(c.getAttribute('data-stock-id'));
-  const meta=c.querySelector('.top .meta');if(!meta)continue;
-  let lab=meta.querySelector('.asheng-official-eod-label');
-  if(!q?.as_of||(officialDay&&q.as_of<officialDay)){
-   if(lab)lab.remove();
-   continue;
+  if(!c.isConnected)continue;
+  const q=quotes.get(c.dataset.syncPrice),v=Number(q?.close_price);
+  if(!q?.as_of||!(v>0)||!Number.isFinite(v)||(officialDay&&q.as_of<officialDay))continue;
+  const d=day(q.as_of),shown=day(c.dataset.syncDay);
+  // A closing price never displaces a newer actual trade.
+  if(shown&&d<shown)continue;
+  const label=c.querySelector('small,span'),price=c.querySelector('b');
+  if(!label||!price)continue;
+  label.textContent='官方收盤 '+q.as_of+'（非即時）';price.textContent=fmt(v);c.dataset.syncDay=d;
+  const cost=Number(c.dataset.syncCost);
+  if(cost>0){
+   const pnl=c.parentElement?.children[2],pLabel=pnl?.querySelector('small'),pVal=pnl?.querySelector('b');
+   if(pLabel&&pVal){const gain=(v/cost-1)*100;pLabel.textContent='收盤估算損益';pVal.textContent=(gain>0?'+':'')+gain.toFixed(2)+'%';pVal.className='';}
   }
+ }
+ for(const c of details){
+  if(!c.isConnected)continue;
+  const q=quotes.get(c.dataset.stockId),meta=c.querySelector('.top .meta');if(!meta)continue;
+  let lab=meta.querySelector('.asheng-official-eod-label');
+  if(!q?.as_of||(officialDay&&q.as_of<officialDay)){if(lab)lab.remove();continue;}
   if(!lab){lab=document.createElement('small');lab.className='asheng-official-eod-label';lab.style.cssText='display:block;font-size:11px;margin-top:3px';meta.appendChild(lab);}
-  const m=c.getAttribute('data-model-as-of')||'未確認';
-  const v=Number(q.close_price),px=Number.isFinite(v)?v.toLocaleString('zh-TW',{maximumFractionDigits:4}):'-';
-  lab.textContent='官方收盤（非即時）'+q.as_of+'：'+px+'｜模型日 '+m+(m===q.as_of?'':'（非今日新買點）');
+  const m=c.dataset.modelAsOf||'未確認';
+  lab.textContent='官方收盤（非即時）'+q.as_of+'：'+fmt(q.close_price)+'｜模型日 '+m+(m===q.as_of?'':'（非今日新買點）');
  }
 }
 function refresh(){status();cards();}
