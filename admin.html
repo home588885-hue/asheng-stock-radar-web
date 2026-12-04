@@ -9418,6 +9418,56 @@ h1 {
           +(x.reason?'｜'+esc(String(x.reason).slice(0,100)):'')
           +'</div>';
       };
+      function strongWatchHint(item,q,risk,meta){
+  const m=item?.metrics||{},pos=v=>Number.isFinite(Number(v))&&Number(v)>0?Number(v):null;
+  const f=v=>v===null||!Number.isFinite(v)?'待更新':Number(v.toFixed(2)).toString();
+  const pct=v=>Number.isFinite(v)?(v>=0?'+':'')+v.toFixed(1)+'%':'待更新';
+  const live=quoteFreshForTrial(q),p=pos(live?q.price:m.close),ma5=pos(m.ma5),ma10=pos(m.ma10),ma20=pos(m.ma20),ma60=pos(m.ma60),hi=pos(m.high20_prev);
+  const independent=meta.observation_only===true||item.__observation_only===true;
+  const pullback=['strong_pullback','strong_pullback_watch'].includes(meta.kind);
+  const early=meta.kind==='strong_early_watch';
+  const attack=meta.kind==='strong_attack_watch';
+  const cap=Math.min(chaseTier(item).limit,12,independent?12:pullback?8:10);
+  const ceiling=ma20===null?null:ma20*(1+cap/100);
+  const bias=p&&ma20?(p/ma20-1)*100:NaN;
+  const allMas=[ma5,ma10,ma20,ma60].every(v=>v!==null);
+  const source=live?'盤中 '+String(q.quote_time||''):'日K '+String(item.as_of||'待更新')+'（非即時）';
+  const lock=independent?'｜僅觀察，不可試單':'｜候選非買點';
+  const levels=[ma10!==null?'MA10 '+f(ma10):'',ma20!==null?'MA20 '+f(ma20):'',ma60!==null?'MA60 '+f(ma60):''].filter(Boolean).join('／');
+  const info=(label,next)=>({label,detail:source+'｜'+next+lock,levels});
+  if(!p||!ma20)return info('⚪ 均線或價格不足','等待有效收盤價及月線');
+  const limit=live?priceLimitState(item,q):null;
+  if(limit)return info(limit.label+'｜不追價','漲跌停不新增試單；月線 '+f(ma20));
+  if(p<ma20)return info('🔴 跌破月線｜等收復 '+f(ma20),'距月線 '+pct(bias)+'；需重新站回MA20');
+  if(bias>cap+1e-9)return info('🔵 乖離 '+pct(bias)+'｜等降溫','觀察乖離上限 '+cap+'%；依現有月線換算約 '+f(ceiling)+' 以下，不代表買點');
+  if(live&&(risk?.kind==='hard'||risk?.kind==='momentum'))return info(String(risk.text||'🔴 風控警戒'),String(risk.detail||'等風險解除'));
+  if(independent){
+    if(early){
+      const next=Math.max(ma10||ma20,ma20);
+      return info('🟡 初期轉強｜觀察守穩 '+f(next),'短均線轉折；'+(ma60!==null&&p<ma60?'仍低於季線 '+f(ma60)+'，':'')+'需持續守住MA10／20');
+    }
+    if(pullback)return info('🟡 回測再攻｜觀察支撐 '+f(ma20),'MA10 '+f(ma10)+'；等待回測守穩及重新轉強');
+    if(attack)return info('🟡 攻擊轉強｜等回測守穩','觀察MA10 '+f(ma10)+'、MA20 '+f(ma20)+(hi?'；20日前高 '+f(hi):'')+(ma60!==null&&p<ma60?'；仍低於季線 '+f(ma60):''));
+  }
+  if(!allMas)return info('⚪ 均線資料不完整','等待MA5／10／20／60齊備');
+  const support=Math.max(ma5,ma10,ma20,ma60);
+  const trigger=pullback?support:Math.max(support,hi||0);
+  if(!pullback&&!hi)return info('⚪ 前高資料待更新','需20日前高及有效量價');
+  if(trigger>ceiling)return info('🔵 突破與乖離門檻衝突','觀察價 '+f(trigger)+' 高於乖離上限換算 '+f(ceiling)+'，等待均線跟上');
+  if(Number(meta.score)<80)return info('🟡 進場評分未達門檻','候選 '+Number(meta.score)+' 分；研究型試單需80分；觀察 '+f(trigger));
+  if(!live)return info(p<trigger?'🟡 等站上 '+f(trigger):'🟡 盤後結構達價｜待盤中量價','觀察價 '+f(trigger)+'；乖離上限換算 '+f(ceiling)+'；需當日5分鐘內有效成交');
+  const open=pos(q.open),prev=pos(q.prev_close??m.close),high=pos(q.high),avg=pos(m.avg_volume_20_lots),lots=Number(q.volume_lots),frac=marketFraction(q.quote_time);
+  if(!open||!prev||!high||!avg||!Number.isFinite(lots)||lots<0||!Number.isFinite(frac)||frac<=0)return info('⚪ 盤中量價不完整','等待開盤價、昨收、最高價及成交量');
+  const pace=lots/Math.max(1,avg*frac),target=Math.max(trigger,open,prev,high*.98);
+  if(p>prev*1.06||p>open*1.055)return info('🔵 今日漲幅過高｜不追價','研究型試單限制昨收+6%、今開+5.5%；等待降溫');
+  if(p<target)return info('🟡 尚未站穩 '+f(target),'距觀察價 '+f(target-p)+'；需守住均線、今開、昨收及接近盤中高點');
+  if(risk?.kind==='incomplete'||m.entry_candle_guard?.weak_after_breakout===true||m.holding_management?.strong_breakdown===true)return info('🟡 結構風險未解除','等待多頭結構確認');
+  const minPace=pullback?.65:1.2,maxPace=pullback?2.5:3;
+  const minLots=Math.max(100,Math.ceil(1000*frac),Math.ceil(avg*frac*minPace));
+  if(avg<500||lots<minLots||pace<minPace)return info('🟡 量能不足｜'+f(lots)+'／'+f(minLots)+' 張','量速 '+f(pace)+'倍；需至少 '+minPace+'倍，20日均量需500張');
+  if(pace>maxPace)return info('🔵 量速過熱｜'+f(pace)+'倍','量速上限 '+maxPace+'倍；等量價降溫');
+  return info('🟡 價量門檻初步達標｜進場區複核','觀察價 '+f(target)+'／量速 '+f(pace)+'倍；仍需完整進場風控，非試單或買進訊號');
+}
       const launchMiniHtml = (item, quote = null) => {
         const id=String(item?.stock_id||''),m=item?.metrics||{};
         const q=bestTodayQuote(marketBridgeReady()&&validTodayQuote(quote)?quote:null,id);
@@ -9465,19 +9515,13 @@ h1 {
         const simple=radarSimpleView(item,q,launchDisplayAction,'launch',risk);
         const strongMeta=strongSelectionMeta(item);
         const strongTag=strongMeta?'<span class="signal-note" style="display:block;font-weight:700;color:inherit">'+esc(strongSelectionLabel(item))+'</span>':'';
+        let strongHintHtml='';
         if(strongMeta){
-          const livePrice=q?Number(q.price):null;
-          const liveBelow=q&&livePrice>0&&ma20>0&&livePrice<ma20;
-          const liveOver=q&&livePrice>0&&chaseOver(item,livePrice);
-          const hard=risk?.kind==='hard'||liveBelow;
-          const limit=priceLimitState(item,q);
-          simple.status=hard||limit?'avoid':'wait';
+          const hint=strongWatchHint(item,q,risk,strongMeta);
+          simple.status=hint.label.startsWith('🔴')||hint.label.startsWith('🟢')?'avoid':'wait';
           simple.pattern=false;
-          simple.label=limit?limit.label:hard?(liveBelow?'🔴 跌破MA20｜暫不進場':String(risk.text||'🔴 風控警戒'))
-            :liveOver?'🔵 乖離過高｜等回踩'
-            :risk?.kind==='momentum'?String(risk.text)
-            :risk?.kind==='position'?String(risk.text)
-            :!q?'🟡 強勢候選｜等即時確認':'🟡 強勢候選｜觀察進場位置';
+          simple.label=hint.label;
+          strongHintHtml='<small data-strong-hint="20261204-v1" style="display:block;line-height:1.5;overflow-wrap:anywhere">'+esc(hint.detail)+'</small>'+(hint.levels?'<small style="display:block;line-height:1.4">'+esc(hint.levels)+'</small>':'');
         }
         const detailed=item?.__passive_monitor===true
           ?'<div class="model-only-note">🟡 支撐追蹤，不是正式買點；請等待新版完整日K及C成交風控驗證。</div>'
@@ -9491,7 +9535,7 @@ h1 {
         return `<section class="launch-mini-wrap" data-stock-id="${esc(id)}">
           <details class="entry-mini" data-stock-key="${esc(id)}"${selected}>
             <summary class="entry-mini-summary radar-compact-summary" aria-label="${esc(id+' '+String(item?.stock_name||'')+' '+status)}">
-              <span class="entry-mini-name"><strong>${esc(id)} ${esc(item?.stock_name||'')}</strong>${priceLimitTagHtml(item,q)}<small class="radar-simple-badge ${simple.status}${simple.pattern?' radar-pattern-badge':''}">${esc(simple.label)}</small>${strongTag}</span>
+              <span class="entry-mini-name"><strong>${esc(id)} ${esc(item?.stock_name||'')}</strong>${priceLimitTagHtml(item,q)}<small class="radar-simple-badge ${simple.status}${simple.pattern?' radar-pattern-badge':''}">${esc(simple.label)}</small>${strongTag}${strongHintHtml}</span>
               <span class="entry-mini-expand">展開</span>
               ${simple.html}
             ${sectorRotationCompactHtml(item)}
