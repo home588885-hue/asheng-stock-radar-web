@@ -9418,7 +9418,18 @@ h1 {
           +(x.reason?'｜'+esc(String(x.reason).slice(0,100)):'')
           +'</div>';
       };
-      function strongWatchHint(item,q,risk,meta){
+      function pullbackSupportState(item,q){
+  const meta=strongSelectionMeta(item);
+  if(!meta||!['strong_pullback','strong_pullback_watch'].includes(meta.kind))return null;
+  const m=item?.metrics||{},positive=v=>Number.isFinite(Number(v))&&Number(v)>0?Number(v):null;
+  const live=quoteFreshForTrial(q),p=positive(live?q.price:m.close),ma10=positive(m.ma10),ma20=positive(m.ma20);
+  if(!p||!ma20)return {state:'unknown',p,ma10,ma20,live};
+  if(p<ma20)return {state:'broken',p,ma10,ma20,live,support:ma20,name:'MA20',distance:(p/ma20-1)*100};
+  const support=ma10!==null&&ma10>=ma20&&p>=ma10?ma10:ma20;
+  const name=support===ma10&&ma10!==null?'MA10':'MA20',distance=(p/support-1)*100;
+  return {state:distance<=2+1e-8?'near':'far',p,ma10,ma20,live,support,name,distance,zoneTop:support*1.02};
+}
+function strongWatchHint(item,q,risk,meta){
   const m=item?.metrics||{},pos=v=>Number.isFinite(Number(v))&&Number(v)>0?Number(v):null;
   const f=v=>v===null||!Number.isFinite(v)?'待更新':Number(v.toFixed(2)).toString();
   const pct=v=>Number.isFinite(v)?(v>=0?'+':'')+v.toFixed(1)+'%':'待更新';
@@ -9441,6 +9452,11 @@ h1 {
   if(p<ma20)return info('🔴 跌破月線｜等收復 '+f(ma20),'距月線 '+pct(bias)+'；需重新站回MA20');
   if(bias>cap+1e-9)return info('🔵 乖離 '+pct(bias)+'｜等降溫','觀察乖離上限 '+cap+'%；依現有月線換算約 '+f(ceiling)+' 以下，不代表買點');
   if(live&&(risk?.kind==='hard'||risk?.kind==='momentum'))return info(String(risk.text||'🔴 風控警戒'),String(risk.detail||'等風險解除'));
+  if(pullback){
+    const zone=pullbackSupportState(item,q);
+    if(zone?.state==='far')return info('⚪ 等回測支撐 '+f(zone.support),'距 '+zone.name+' '+pct(zone.distance)+'；進入 '+f(zone.support)+'～'+f(zone.zoneTop)+' 的觀察區再提高優先度');
+    if(zone?.state==='near')return info('🟡 接近 '+zone.name+' 支撐｜優先觀察','支撐 '+f(zone.support)+'；目前 '+f(zone.p)+'，距支撐 '+pct(zone.distance)+'；等守穩、止跌再攻，不代表已確認支撐有效');
+  }
   if(independent){
     if(early){
       const next=Math.max(ma10||ma20,ma20);
@@ -9551,7 +9567,23 @@ h1 {
           -radarVolumePriority(a,quoteMap?.get(String(a.stock_id||''))).rank
           ||launchQualityState(b).rank-launchQualityState(a).rank);
         launchDisplayedIds=new Set(sorted.map(item=>String(item.stock_id||'')));
-        const primary=sorted.filter(item=>!!strongSelectionMeta(item));
+        const allPrimary=sorted.filter(item=>!!strongSelectionMeta(item));
+        const supportStates=new Map(allPrimary.map(item=>{
+          const id=String(item.stock_id||'');
+          const incoming=quoteMap?.get(id),cached=liveQuoteCache.get(id);
+          const q=bestTodayQuote(marketBridgeReady()&&validTodayQuote(incoming)?incoming:null,id);
+          return [id,pullbackSupportState(item,q||(validTodayQuote(cached)?cached:null))];
+        }));
+        const supportOf=item=>supportStates.get(String(item.stock_id||''));
+        const pendingPullback=allPrimary.filter(item=>supportOf(item)&&supportOf(item).state!=='near');
+        const primary=allPrimary.filter(item=>!supportOf(item)||supportOf(item).state==='near')
+          .sort((a,b)=>{
+            const za=supportOf(a),zb=supportOf(b);
+            if(za?.state==='near'&&zb?.state==='near')return za.distance-zb.distance;
+            if(za?.state==='near')return -1;
+            if(zb?.state==='near')return 1;
+            return 0;
+          });
         const secondary=sorted.filter(item=>!strongSelectionMeta(item));
         const history=scoutOnlyLaunchRows();
         const renderItems=xs=>xs.map(item=>launchMiniHtml(item,quoteMap?.get(String(item.stock_id||''))||null)).join('');
@@ -9564,7 +9596,8 @@ h1 {
           const shown=quoteDisplayState(q,{as_of:x.as_of,metrics:{close:x.close}});
           return '<div style="padding:9px 0;border-bottom:1px solid var(--line,#ddd)" data-preliminary-stock="'+esc(id)+'"><b>'+esc(id+' '+x.stock_name)+'</b>　'+esc(x.status==='expanded_watch'?String(x.reason||'強勢股觀察；不可試單'):x.status==='history_pending'?'歷史待核對':'完整模型待核對')+'<br><span data-sync-price="'+esc(id)+'" data-sync-day="'+esc(q?String(q.quote_date||''):String(x.as_of||''))+'"><b>'+num(shown.value,2)+'</b>　<small>'+esc(shown.label)+' '+esc(q?shown.moment:x.as_of)+'</small></span><br><small>20日報酬 '+num(x.return20_pct,2)+'%｜強度前 '+num(100-Number(x.rank20_pct),1)+'%｜模型MA20乖離 '+num(x.bias20_pct,2)+'%</small></div>';
         }).join('')+'</section>':'';
-        return (primary.length?renderItems(primary):'<section class="box" data-stable-key="strong-empty">目前沒有通過完整模型確認的強勢候選。</section>')+preliminaryHtml+archive;
+        const pendingPullbackHtml=pendingPullback.length?'<section class="box" data-stable-key="strong-pullback-pending" data-support-watch="20261204-v1"><details data-entry-fold="strong-pullback-pending"><summary style="cursor:pointer">回測再攻｜等待接近支撐（'+pendingPullback.length+' 檔，展開查看）</summary><p>距有效參考支撐 MA10／MA20 上方 0～2% 才列入主觀察；跌破月線或資料不足也先留在此區。沿用既有行情更新，非買點。</p>'+renderItems(pendingPullback)+'</details></section>':'';
+        return (primary.length?renderItems(primary):'<section class="box" data-stable-key="strong-empty">目前沒有符合主觀察條件的強勢候選；等待區仍持續追蹤。</section>')+pendingPullbackHtml+preliminaryHtml+archive;
       };
       const recoveryPattern = (item, quote) => {
         const metrics = item.metrics || {};
