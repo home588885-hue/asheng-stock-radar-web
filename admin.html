@@ -2904,7 +2904,7 @@ h1 {
       };
       const refreshGlobalHeaderSummary = async () => {
         try {
-          const query = new URLSearchParams({ limit:'1', fresh_hours:'144', mode:'launch', view_policy:'strong_selection_20261130_v2' });
+          const query = new URLSearchParams({ limit:'1', fresh_hours:'144', mode:'launch', view_policy:'strong_selection_20261130_v2',lane_policy:'20261204_v3' });
           const joiner = API.includes('?') ? '&' : '?';
           const result = await fetchJsonWithTimeout(API + joiner + query.toString(), { cache:'no-store' }, 10000);
           if (result.response.ok && result.data?.ok && isLockedRulePayload(result.data)) applyGlobalHeaderSummary(result.data);
@@ -6854,12 +6854,13 @@ h1 {
         modelLaunchPhase(item)==='ACTIVE' && !holdings.has(String(item?.stock_id||''));
       const strongSelectionMeta = item => {
         const m=item?.metrics?.strong_selection;
-        return item?.__strong_candidate===true&&m?.version==='2026-11-30-strong-selection-v2'&&m?.candidate_only===true&&['strong_pullback','strong_breakout','strong_trend_watch'].includes(m.kind)?m:null;
+        return item?.__strong_candidate===true&&m?.version==='2026-11-30-strong-selection-v2'&&m?.candidate_only===true&&['strong_pullback','strong_breakout','strong_trend_watch','strong_attack_watch','strong_early_watch','strong_pullback_watch'].includes(m.kind)?m:null;
       };
       const strongEntryDecision=(item,quote=null)=>{
         const meta=strongSelectionMeta(item),m=item?.metrics||{},q=validTodayQuote(quote)?quote:null;
         const base={key:'strong_entry_watch',phase:'observe',className:'scout',rank:60,buyable:false,trialable:false,live_quote_verified:false};
         const wait=(text,detail,more={})=>({...base,text,detail,...more});
+        if(item?.__observation_only===true||meta?.observation_only===true||['strong_attack_watch','strong_early_watch','strong_pullback_watch'].includes(meta?.kind))return wait('🟡 '+strongSelectionLabel(item),'獨立強勢觀察候選，尚未通過進場驗證，不可試單或買進');
         if(!meta||!unifiedRadarGeneration(item)||!chaseModelReady(item))
           return wait('⚪ 舊策略／未驗證｜僅供歷史觀察','不使用舊底部或V5訊號產生新買點',{stale_model:true,rank:0});
         if(String(item.as_of||'')!==expectedSignalDataDate())
@@ -6898,17 +6899,17 @@ h1 {
       };
       const strongSelectionRank = item => {
         const m=strongSelectionMeta(item);
-        return m?({strong_pullback:300,strong_breakout:200,strong_trend_watch:100}[m.kind]+Number(m.score||0)/100):0;
+        return m?({strong_pullback:300,strong_breakout:200,strong_trend_watch:100,strong_attack_watch:210,strong_early_watch:110,strong_pullback_watch:290}[m.kind]+Number(m.score||0)/100):0;
       };
       const strongSelectionLabel = item => {
         const m=strongSelectionMeta(item);
-        return m?({strong_pullback:'強勢回檔轉強',strong_breakout:'強勢突破',strong_trend_watch:'強勢趨勢觀察'}[m.kind]+'｜'+Number(m.score||0)+'分｜盤後候選，非買點'):'';
+        return m?({strong_pullback:'強勢回檔轉強',strong_breakout:'強勢突破',strong_trend_watch:'強勢趨勢觀察',strong_attack_watch:'攻擊型強勢股',strong_early_watch:'初期轉強股',strong_pullback_watch:'回測再攻觀察'}[m.kind]+'｜'+Number(m.score||0)+'分｜'+(m.observation_only===true?'正式觀察候選，不可試單':'盤後候選，非買點')):'';
       };
       const strongSummaryText = (items,meta=strongScreenMeta) => {
         const ss=items.map(strongSelectionMeta).filter(Boolean);
         const n=k=>ss.filter(x=>x.kind===k).length;
         const source=meta?.version==='2026-11-30-strong-selection-v2'?'｜官方比較 '+Number(meta.reference_count||0)+' 檔｜初篩待確認 '+strongPreliminary.length+' 檔':'';
-        return '📈 強勢股｜畫面：回檔轉強 '+n('strong_pullback')+'｜強勢突破 '+n('strong_breakout')+'｜趨勢觀察 '+n('strong_trend_watch')+'｜其他觀察 '+(items.length-ss.length)+source+'｜盤後候選，非買點';
+        return '📈 強勢股｜攻擊型 '+(n('strong_attack_watch')+n('strong_breakout'))+'｜初期轉強 '+n('strong_early_watch')+'｜主升趨勢 '+n('strong_trend_watch')+'｜回測再攻 '+(n('strong_pullback')+n('strong_pullback_watch'))+'｜其他觀察 '+(items.length-ss.length)+source+'｜候選非買點';
       };
       const launchQualityState = item => {
         // Personal holdings are managed exclusively in 已買進.
@@ -7605,7 +7606,7 @@ h1 {
             for (let attempt = 0; attempt < 2; attempt++) {
               try {
                 const limit = attempt === 0 ? '250' : '100';
-                const result = await fetchSharedModelSnapshot(API + '&' + new URLSearchParams({ limit, fresh_hours:'144', mode: 'launch', view_policy:'strong_selection_20261130_v2' }).toString(), attempt === 0 ? 15000 : 12000);
+                const result = await fetchSharedModelSnapshot(API + '&' + new URLSearchParams({ limit, fresh_hours:'144', mode: 'launch', view_policy:'strong_selection_20261130_v2',lane_policy:'20261204_v3' }).toString(), attempt === 0 ? 15000 : 12000);
                 response = result.response;
                 launchData = result.data;
                 if (response.ok && launchData.ok && launchData.strong_selection?.version==='2026-11-30-strong-selection-v2'&&launchData.strong_selection?.screen_ready===true) break;
@@ -9438,7 +9439,7 @@ h1 {
         const ma10Preliminary=item.__passive_monitor===true||item.__observation_only===true
           ?null:ma10PullbackTrialState(item,q);
         const status=item?.__passive_monitor===true?passiveWatchDescription(item,q).label
-          :item?.__observation_only===true?'⚪ 舊日K初選｜等新版補算（非買點）'
+          :item?.__observation_only===true?(strongSelectionMeta(item)?.observation_only===true?'🟡 '+strongSelectionLabel(item):'⚪ 舊日K初選｜等新版補算（非買點）')
           :displayModelWarning(item)?displayModelWarning(item)
           :risk?.kind==='hard'?String(risk.text||'🔴 盤中風險｜暫不新買')
           :risk?.kind==='momentum'?String(risk.text||'🟡 短線轉弱｜等重新轉強')
@@ -9482,7 +9483,7 @@ h1 {
           ?'<div class="model-only-note">🟡 支撐追蹤，不是正式買點；請等待新版完整日K及C成交風控驗證。</div>'
             +card(item,{hideSignal:true,historicalObservation:true,quote:q,actionOverride:launchDisplayAction})
           :item?.__observation_only===true
-          ?'<div class="model-only-note">⚪ 僅供觀察：尚未完成新版分級乖離驗證，不可依舊模型試單。</div>'
+          ?'<div class="model-only-note">'+esc(strongSelectionMeta(item)?.observation_only===true?'正式觀察候選：'+String(strongSelectionMeta(item).reason||'獨立強勢模式')+'；不可試單或買進。':'⚪ 僅供觀察：尚未完成新版分級乖離驗證，不可依舊模型試單。')+'</div>'
             +card(item,{hideSignal:true,historicalObservation:true,quote:q,actionOverride:launchDisplayAction})
           :displayModelWarning(item)?card(item,{hideSignal:true,quote:q,actionOverride:launchDisplayAction})
           :q?intradayCard(item,q,{hideDecisionBanner:true,actionOverride:launchDisplayAction})
