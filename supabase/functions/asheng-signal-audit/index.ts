@@ -59,7 +59,9 @@ Deno.serve(async (req:Request)=>{
   // Capture only ACTUAL displayed actionable labels, not research or no-buy descriptions.
   const trial=type==="trial" &&
     /^(?:🎯 第一根可試單|🟠 可小量試單|🔵 盤中起漲｜可小量試單|🧪 可試單)/u.test(label);
-  const buy=type==="buy" && /^🟢 正式可買進｜/u.test(label);
+  // Formal routes have not passed independent matching live-entry validation. Never trust a client buy label.
+  if(type==="buy")return out({ok:false,error:"formal_strategy_validation_hold"},409);
+  const buy=false;
   const add=type==="add" &&
     /^(?:🟠 可評估加碼|🟢 可加碼)/u.test(label);
   if(!trial&&!buy&&!add)return out({ok:false,error:"non_actionable_label"},400);
