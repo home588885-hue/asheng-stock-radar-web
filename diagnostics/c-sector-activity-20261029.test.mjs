@@ -202,7 +202,7 @@ test('C/S sector observation is visible without expanding compact cards in all t
  assert.match(ui,/return live\+eod/);
 });
 
-test('historical scout cards receive today-only verified C trades without becoming buy signals',()=>{
+test('historical scout cards show already available same-day C trades without adding quote targets or buy signals',()=>{
  const historicStart=ui.indexOf('const scoutHistoryQuoteTargets=');
  const historicEnd=ui.indexOf('const renderScoutPanel=',historicStart);
  assert.ok(historicStart>=0&&historicEnd>historicStart);
@@ -220,7 +220,9 @@ test('historical scout cards receive today-only verified C trades without becomi
  const quoteEnd=ui.indexOf('const v5MonitorState',quoteStart);
  assert.ok(quoteStart>=0&&quoteEnd>quoteStart);
  const quoteFlow=ui.slice(quoteStart,quoteEnd);
- assert.match(quoteFlow,/\.\.\.scoutHistoryQuoteTargets\(\)/);
+ assert.doesNotMatch(quoteFlow,/scoutHistoryQuoteTargets\(\)/);
+ assert.match(quoteFlow,/const quoteTargets=\[\.\.\.liveBasePicks\.map/);
+ assert.match(quoteFlow,/\.\.\.strongPreliminary\.filter\(x=>!holdings\.has/);
  assert.match(quoteFlow,/const payload = await window\.getLiveQuotes\(quoteTargets\)/);
  assert.match(quoteFlow,/new Set\(quoteTargets\.map/);
  assert.doesNotMatch(historic,/\bfetch\s*\(|\bsetInterval\s*\(|\bauditSignalObserved\s*\(/);
@@ -230,7 +232,7 @@ test('historical scout cards receive today-only verified C trades without becomi
  assert.match(ui,/const LIVE_QUOTE_REUSE_MS = 150000/);
 });
 
-test('late account-scoped scout cloud rows receive C price without waiting for S cards',()=>{
+test('late account-scoped scout cloud rows reuse active quote refresh without adding historical symbols',()=>{
  const cloudStart=ui.indexOf('const refreshScoutCloud=async(force=false)=>');
  const cloudEnd=ui.indexOf('const ingestScoutObservations=',cloudStart);
  assert.ok(cloudStart>=0&&cloudEnd>cloudStart);
@@ -247,8 +249,10 @@ test('late account-scoped scout cloud rows receive C price without waiting for S
  const refreshStart=ui.indexOf('async function refreshSimpleQuotes()');
  const refreshEnd=ui.indexOf('const v5MonitorState',refreshStart);
  const refresh=ui.slice(refreshStart,refreshEnd);
- assert.match(refresh,/rows\.length\|\|scoutOnlyLaunchRows\(\)\.length/);
- assert.match(refresh,/\.\.\.scoutHistoryQuoteTargets\(\)/);
+ assert.match(refresh,/rows\.length\|\|strongPreliminary\.length\|\|scoutOnlyLaunchRows\(\)\.length/);
+ assert.doesNotMatch(refresh,/scoutHistoryQuoteTargets\(\)/);
+ assert.match(refresh,/const quoteTargets=\[\.\.\.liveBasePicks\.map/);
+ assert.match(refresh,/\.\.\.strongPreliminary\.filter\(x=>!holdings\.has/);
  assert.match(refresh,/const payload = await window\.getLiveQuotes\(quoteTargets\)/);
  // The server-side S scan and user holding risk must remain separate.
  assert.doesNotMatch(cloud,/scanBatch\(|fetchLiveQuoteChunk\(|setInterval\(/);

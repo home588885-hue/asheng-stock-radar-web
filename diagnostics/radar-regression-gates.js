@@ -14,6 +14,29 @@ function section(first,last){
   assert.ok(i>=0&&j>i,'Missing source boundaries: '+first+' / '+last);
   return html.slice(i,j);
 }
+// Extract the actual production formal predicate: a signed candle alone must
+// never substitute for a globally and individually validated strategy.
+function assertIndependentFormalGate(){
+  const predicate=section('        const formal=eligible&&formalEntryValidation.enabled','        if(formal)return');
+  const evaluate=new Function('eligible','formalEntryValidation','m','entryStrategyRoutes','signedStarterSetup','item',
+    predicate+'\nreturn formal;');
+  const pass={status:'pass',formal_entry_enabled:true};
+  const model={v5:{entry_confirmed:true},ma_cluster:{all_rising:true,above_all_mas:true},daily_k:70};
+  const gate=(eligible,enabled,routes,m=model,starter=true,score=85)=>Boolean(evaluate(eligible,{enabled},m,routes,starter,{score}));
+  assert.equal(gate(true,true,{v5_rebreak:pass}),true);
+  assert.equal(gate(false,true,{v5_rebreak:pass}),false);
+  assert.equal(gate(true,false,{v5_rebreak:pass}),false);
+  assert.equal(gate(true,true,{v5_rebreak:{...pass,status:'hold'}}),false);
+  assert.equal(gate(true,true,{v5_rebreak:{...pass,formal_entry_enabled:false}}),false);
+  assert.equal(gate(true,true,{v5_rebreak:{...pass,status:'manual_override'}}),false,'manual override is not independent validation');
+  assert.equal(gate(true,true,{}),false);
+  const strong={...model,v5:{entry_confirmed:false}};
+  assert.equal(gate(true,true,{strong_entry:pass},strong),true);
+  assert.equal(gate(true,true,{strong_entry:pass},strong,false),false);
+  assert.equal(gate(true,true,{strong_entry:pass},strong,true,79),false);
+  assert.equal(gate(true,true,{strong_entry:pass},{...strong,daily_k:81}),false);
+  assert.equal(gate(true,true,{strong_entry:{...pass,status:'manual_override'}},strong),false);
+}
 const locked='2026-10-06-ma10-20-60-v1';
 const generation='shanchuan-independent-v2';
 const discovery='2026-10-16-shanchuan-independent-v2';
@@ -60,7 +83,7 @@ const writeLaunch=new Function('localStorage','isLockedRulePayload','recentModel
   '\nreturn writeLaunchDataCache;')(localStorage,lock,recent,key);
 const response=picks=>({ok:true,rule_version:locked,rule_locked:true,
   quality_screen:'2026-10-16-unified-shanchuan-generation-v3',
-  candidate_generation:generation,picks});
+  candidate_generation:generation,strong_selection:{version:'2026-11-30-strong-selection-v2',screen_ready:true},picks});
 test('Mixed API result caches only complete latest v2, never stale/legacy',()=>{
   writeLaunch(response([mk('2026-10-16'),mk('2026-10-16','old'),mk('2026-10-13')]));
   assert.equal(readLaunch().picks.length,1);
@@ -68,12 +91,18 @@ test('Mixed API result caches only complete latest v2, never stale/legacy',()=>{
 });
 test('Transient empty API cannot erase latest verified cache',()=>{
   const before=mem.get(key);
-  writeLaunch(response([]));
+  writeLaunch({...response([]),strong_selection:{version:'2026-11-30-strong-selection-v2',screen_ready:false}});
+  assert.equal(mem.get(key),before);
+  writeLaunch({...response([]),strong_selection:undefined});
   assert.equal(mem.get(key),before);
   const saved=JSON.parse(mem.get(key));saved.saved_at=Date.now()-4*86400000;
   mem.set(key,JSON.stringify(saved));assert.equal(readLaunch().picks.length,1);
   saved.saved_at=Date.now()-6*86400000;
   mem.set(key,JSON.stringify(saved));assert.equal(readLaunch(),null);
+  writeLaunch(response([]));
+  assert.deepEqual(readLaunch().picks,[],'a completed empty screen must not resurrect prior picks');
+  const invalid=JSON.parse(mem.get(key));invalid.data.strong_selection.screen_ready=false;
+  mem.set(key,JSON.stringify(invalid));assert.equal(readLaunch(),null);
 });
 test('Same guarded cache retention applies to ENTRY without destructive reset',()=>{
   const entry=section('      const readEntryPoolCache = () => {','      const ENTRY_QUOTE_REFRESH_MS =');
@@ -236,7 +265,7 @@ test('Launch, entry and tomorrow cards are brief when closed, compact when open,
   assert.match(holding,/holding-simple-prices/);
   assert.match(holding,/holdingMa20DaysHtml\(item,live\)/);
 });
-test('Signed saved and research watch stocks share existing C quote batch',()=>{
+test('Archived saved and research watches never expand the active C quote batch',()=>{
   const follow=section('      const entryQuoteFollowups = () => {','      const bestTodayQuote =');
   const saved=section('      const groupedEntrySavedWatches = visibleIds => {','      const simplifiedEntryHtml =');
   const live=section('      async function refreshLiveQuotes() {','      const loadEntrySourcePair =');
@@ -245,7 +274,7 @@ test('Signed saved and research watch stocks share existing C quote batch',()=>{
   const list=f('ENTRY',new Map(),[{stock_id:'3062',signed:true}],()=>true,
     new Map([['4960',{stock_id:'4960',active:true}],['6925',{stock_id:'6925',active:false}]]),
     new Map([['4960',{stock_id:'4960',signed:true}],['6925',{stock_id:'6925',signed:true}]]),x=>x?.signed===true)();
-  assert.deepEqual(list.map(x=>x.stock_id),['3062','4960']);
+  assert.deepEqual(list,[],'historical watches do not trigger additional C requests');
   assert.match(live,/\.\.\.liveBasePicks,\.\.\.entryQuoteFollowups\(\)/);
   assert.match(live,/extras\.length&&marketBridgeReady\(\)&&cQuoteReadWindow\(\)/);
   assert.match(saved,/bestTodayQuote\(null,id\)/);
@@ -313,11 +342,13 @@ test('3062 and 4960 track support/overextension without a fabricated buy',()=>{
   held.set('3062',{avg_cost:20});
   assert.equal(eligible(han),false);
 });
-test('Passive lifecycle is visible in LAUNCH, ENTRY and tomorrow watchlist only',()=>{
+test('Passive lifecycle remains historical, not a primary LAUNCH candidate',()=>{
   const launch=section('      const launchMiniHtml = (item, quote = null) => {','      const launchListHtml =');
   const entrySection=section('      const renderEntrySections = (rows,{quoteUpdate=false}={}) => {','      const isEntryRadarItem =');
   const source=section('      const loadEntrySourcePair = async () => {','      async function refreshV5MonitorPool() {');
-  assert.match(html,/const nearTurnWatch=\(launchData\.observation_followups\|\|\[\]\)/);
+  assert.match(html,/const nearTurnWatch=\(\[\]\)/);
+  assert.match(html,/const launchObservation=\(\[\]\)/);
+  assert.match(html,/data-stable-key="strong-history"/);
   assert.match(launch,/__passive_monitor===true/);
   assert.match(html,/const breakoutFollowups=\(launchData\?\.observation_followups\|\|\[\]\)/);
   assert.match(entrySection,/if\(item\.__passive_monitor===true\)\{/);
@@ -380,10 +411,13 @@ test('Expanded radar shows one clear action, next and three prices; holdings ope
  assert.match(section('      const launchMiniHtml = (item, quote = null) => {','      const launchListHtml ='),/radarDeepDetailsHtml\(/);
 });
 
-test('Final C quote is fetched only in foreground once per stock and never unlocks a buy',()=>{
+test('Final C quote retries only until confirmed close, at most three attempts, never unlocks a buy',()=>{
  const flow=section('      // Post-close foreground C snapshot only','      const HOLDINGS_CACHE_PREFIX =');
  assert.match(flow,/m\.totalMinutes>810&&m\.totalMinutes<=1020/);
- assert.match(flow,/if\(postClose\)return !cPostCloseQuoteAttempted\.has\(item.stock_id\)/);
+ assert.match(flow,/if\(postClose\)\{[\s\S]*?validTodayQuote\(done\)&&done\.post_close_checked===true[\s\S]*?return false;/);
+ assert.match(flow,/return attempts<3&&now-\(liveQuoteRequestAt\.get\(item.stock_id\)\|\|0\)>=180000/);
+ assert.match(flow,/cPostCloseAttempts\.set\(item.stock_id,\(cPostCloseAttempts\.get\(item.stock_id\)\|\|0\)\+1\)/);
+ assert.match(flow,/if \(document\.hidden \|\| !quoteWindow\) return/);
  assert.match(flow,/cPostCloseQuoteAttempted\.add\(item.stock_id\)/);
  assert.match(flow,/post_close_checked:true/);
  assert.doesNotMatch(flow,/setInterval\s*\(/);
@@ -705,7 +739,7 @@ test('Pre-breakout signal survives live breakout without bypassing trade gates',
   assert.match(html,/if\(radarPreBreakoutState\(item\)\.eligible\)return true/);
   assert.match(html,/rank:155,className:'prebreakout-watch'/);
   assert.match(html,/preScout\.eligible\?radarPreBreakoutState\(item,q\)\.label/);
-  assert.match(html,/const launchShownIds =/);
+  assert.match(html,/launchDisplayedIds=new Set\(sorted\.map\(item=>String\(item.stock_id\|\|''\)\)\)/);
   assert.match(html,/quoteFreshForTrial\(row\.quote\)/);
   assert.doesNotMatch(src,/fetch\s*\(|getLiveQuotes\s*\(|savePullbackWatchRows\s*\(/);
 });
@@ -773,7 +807,9 @@ test('Current and historical scouts render as one-level clickable stock cards wi
   sut.renderScoutPanel();
   assert.equal(content,'','No duplicated rows after main list owns them');
   assert.doesNotMatch(html,/id="scoutPanel"/);
-  assert.match(html,/scoutOnlyLaunchRows\(\)\.map\(x=>launchScoutOnlyHtml\(x\)\)/);
+  assert.match(html,/const history=scoutOnlyLaunchRows\(\)/);
+  assert.match(html,/history\.map\(x=>launchScoutOnlyHtml\(x\)\)\.join/);
+  assert.match(html,/data-stable-key="strong-history"/);
   assert.match(html,/launchListHtml\(liveLaunchItems,liveQuoteMap\)/);
   assert.match(html,/const launchListHtml = \(items,quoteMap=null\) =>/);
   assert.match(html,/launchScoutHistoryHtml\(item\)/);
@@ -840,9 +876,9 @@ test('KD-high is an oscillator warning, not a high-price veto for 2633',()=>{
   const source=section('      const newEntryRiskGate = (item, quote = null) => {',
     '      const entryCandleGuard =');
   const gate=new Function('chaseModelReady','liveSelloffRisk','validTodayQuote',
-    'chaseOver','chaseLimitNote','num','highPositionRebreakWatchState',source+'\nreturn newEntryRiskGate;')(
+    'chaseOver','chaseLimitNote','num','highPositionRebreakWatchState','strongSelectionMeta',source+'\nreturn newEntryRiskGate;')(
     ()=>true,()=>null,()=>false,(item,p)=>p>Number(item.metrics.ma20)*1.12,
-    ()=>'12%',(x,n=1)=>Number(x).toFixed(n),()=>({eligible:false}));
+    ()=>'12%',(x,n=1)=>Number(x).toFixed(n),()=>({eligible:false}),()=>null);
   // Isolate the KD oscillator check from the independently required TDCC
   // 2-week entry gate. Without these certified fields, the TDCC veto should
   // correctly block and this test would be testing the wrong decision layer.
@@ -859,7 +895,7 @@ test('KD-high is an oscillator warning, not a high-price veto for 2633',()=>{
     'momentum','K < D may trigger the existing weakening check');
   assert.equal(gate({...item,metrics:{...item.metrics,position_1y_pct:89}})?.kind,
     'position','high one-year position must retain the original guard');
-  assert.match(source,/chaseOver\(item,price\) \|\| \(Number\.isFinite\(pos\)&&pos>=85&&!highRebreak\.eligible\)/);
+  assert.match(source,/chaseOver\(item,price\) \|\| \(!strongSelectionMeta\(item\)&&Number\.isFinite\(pos\)&&pos>=85&&!highRebreak\.eligible\)/);
   assert.match(source,/if\(highRebreak\.eligible\)return/);
   assert.doesNotMatch(source.slice(0,source.indexOf('if((Number.isFinite(k)')),/k>80|日KD偏高/);
 });
@@ -922,7 +958,7 @@ test('Bottom-first v2 separates early base observation from verified C trial and
     validTodayQuote:q=>!!q,quoteFreshForTrial:q=>!!q,
     expectedSignalDataDate:date,unifiedRadarGeneration:()=>true,
     chaseModelReady:()=>true,chasePass:()=>true,marketFraction:()=>.5,
-    benchmark0050Quote:marketProxy,
+    benchmark0050Quote:marketProxy,holdings:new Map(),stage:'LAUNCH',
     num:(v,n=2)=>Number(v).toFixed(n)
   };
   const f=new Function(...Object.keys(calls),source+
@@ -991,7 +1027,11 @@ test('Bottom-first v2 separates early base observation from verified C trial and
   assert.equal(q({...model,as_of:'2026-10-24'},live).trial,false);
   assert.equal(q({...model,metrics:{...model.metrics,position_1y_pct:85}},live).trial,false);
   assert.equal(q({...model,metrics:{...model.metrics,current_volume_lots:450}},live).trial,false);
-  assert.equal(q(model,{...live,volume_lots:999}).trial,false,'actual 1000-lot floor not relaxed');
+  // The historical research helper uses projected volume; distinguish it
+  // from the current ENTRY route, whose actual 1,000-lot buy gate is tested below.
+  assert.equal(q(model,{...live,volume_lots:599}).trial,false,'research quote below time-adjusted pace');
+  assert.equal(q(model,{...live,volume_lots:999}).trial,true,'legacy research qualification is not a formal buy');
+  assertIndependentFormalGate();
   assert.equal(q({...model,metrics:{...model.metrics,entry_candle_guard:{main_bull:false}}},live).prelaunch,true);
   assert.equal(q({...model,metrics:{...model.metrics,entry_candle_guard:{main_bull:false}}},live).trial,false);
   const slowing={...model,metrics:{...model.metrics,entry_candle_guard:{main_bull:true,macd_weak:true}}};
@@ -1036,7 +1076,7 @@ test('Launch and entry labels cannot bypass bottom-first trial and EOD preparati
   assert.match(entry,/const eodTrialWatchReady=row=>\([\s\S]*?bottomFirstQuality\(row.item\)\.trialBase[\s\S]*?bottomFirstQuality\(row.item\)\.prelaunch/);
   assert.match(html,/const relaxedQuality=bottomFirstQuality\(item,quote\)/);
   assert.match(html,/key:'bottom_first_live_trial',phase:'trial'/);
-  assert.match(html,/formalEntryValidation\.enabled&&m\.v5\?\.entry_confirmed===true/);
+  assertIndependentFormalGate();
   assert.match(html,/if \(earlyQuality\.prelaunch&&!earlyQuality\.trialBase\)/);
   assert.match(entry,/rows=rows\.map\(row=>\(\{\.\.\.row,action:guardBottomFirstAction\(row.item,row.quote,row.action\)\}\)\)/);
   assert.match(html,/const addReady=addPlan\?\.eligible===true[\s\S]{0,220}risk\?\.stopHard!==true/);
@@ -1075,7 +1115,10 @@ test('Open-market EOD trial candidate shows live C status, never preopen instruc
   current={open:false,weekday:true,totalMinutes:845};
   assert.match(label(model,null).text,/盤後模型觀察｜下個交易日確認/);
   assert.doesNotMatch(html,/🟠 試單準備｜開盤再確認/);
-  assert.match(html,/const status=entryTrialPreparationCopy\(item,q,starterSetup\)/);
+  const preparation=section('          if(visualReady(row)', '          if(a.pullback_confirm_watch===true)');
+  assert.match(preparation,/key:'eod_formal_candidate',phase:'observe'/);
+  assert.match(preparation,/key:'eod_trial_candidate',phase:'observe'/);
+  assert.match(preparation,/尚非盤中試單/);
   assert.match(html,/盤中試單待確認 \${groups\.eodTrialRows\.length}/);
 });
 for(const g of html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/gi)){
@@ -1083,7 +1126,6 @@ for(const g of html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/gi)){
   new Function(g[2]);
 }
 console.log('PASS inline JavaScript syntax');
-console.log('Radar regression gates: '+passed+' groups passed; 0 network calls.');
 
 test('signed latest WATCH starter is visible to S monitor but is never itself a buy',()=>{
   const picks=fs.readFileSync(path.join(__dirname,'..','supabase','functions','spring-swallow-picks','index.ts'),'utf8');
@@ -1106,13 +1148,24 @@ test('signed latest WATCH starter is visible to S monitor but is never itself a 
   assert.equal(obj.signedEntryLife({...good,metrics:{...good.metrics,chase_rule_version:'old'}}),'');
   assert.equal(obj.signedEntryLife({...good,metrics:{...good.metrics,
     trade_lifecycle:{entry:{state:'near'}}}}),'');
-  assert.match(picks,/mode==='monitor'&&\(firstBarObservation\(x\)\|\|!!signedEntryLife\(x\)\)/);
+  assert.match(picks,/mode==='monitor'&&\(firstBarObservation\(x\)\|\|!!signedEntryLife\(x\)\|\|orangeReclaimTransport\(x\)\)/);
   assert.match(picks,/entryLifeWatchRank\(b\)-entryLifeWatchRank\(a\)/);
   // Backtest hold and buy permissions remain source-controlled, not rank-controlled.
-  assert.match(picks,/formal_entry_enabled:false/);
+  const routeStart=picks.indexOf('  const strategyRoutes={');
+  const routeEnd=picks.indexOf('  let backgroundMonitor',routeStart);
+  assert.ok(routeStart>=0&&routeEnd>routeStart);
+  const buildRoutes=new Function('manualEnabled',picks.slice(routeStart,routeEnd)+'return strategyRoutes;');
+  for(const route of Object.values(buildRoutes(false))){
+    assert.equal(route.status,'hold');assert.equal(route.formal_entry_enabled,false);
+  }
+  for(const route of Object.values(buildRoutes(true))){
+    assert.equal(route.status,'manual_override');
+    assert.equal(route.validation_status,'unverified');
+    assert.equal(route.manual_override_id,'2026-12-24-user-override-v1');
+  }
   assert.match(html,/const entryBlockingNote=formalGateNote/);
   assert.match(html,/entryBlockingNote\)\+'<\/small>/);
-  assert.match(html,/const formal=eligible&&formalEntryValidation\.enabled&&m\.v5\?\.entry_confirmed===true/);
+  assertIndependentFormalGate();
 });
 
 
@@ -1146,7 +1199,7 @@ test('all three radar zones retain a single foreground C post-close refresh with
   assert.match(html,/cPostCloseQuoteAttempted\.add\(item\.stock_id\)/);
   assert.match(html,/const checkedClose=afterClose&&sameDay&&q\.post_close_checked===true/);
   assert.match(html,/const atClosingAuction=/);
-  assert.match(html,/const formal=eligible&&formalEntryValidation\.enabled&&m\.v5\?\.entry_confirmed===true/);
+  assertIndependentFormalGate();
 });
 
 
@@ -1196,6 +1249,49 @@ test('warning-only quality does not veto fresh-C early recovery; early +0.5% is 
     'confirmed breakdown is never a bullish early signal');
   assert.equal(alert(fixture,{...q,price:100},null),null,
     'high chase/overextension price is not an early signal');
-  assert.match(html,/const formal=eligible&&formalEntryValidation\.enabled&&m\.v5\?\.entry_confirmed===true/);
+  assertIndependentFormalGate();
   assert.match(html,/stopHard:price<=cost\*\.90\+tolerance/);
 });
+
+test('Current authorized manual routes require actual thousand-lot, signed fresh C, and remain unvalidated',()=>{
+  const src=section('      const strongSelectionMeta = item => {','      const strongSelectionRank =');
+  const route={status:'manual_override',formal_entry_enabled:true,manual_override_id:'2026-12-24-user-override-v1'};
+  const flags={enabled:true,status:'manual_override'}, routes={v5_rebreak:{...route},breakout_retest:{...route},strong_entry:{...route}};
+  const params={formalEntryValidation:flags,entryStrategyRoutes:routes,unifiedRadarGeneration:()=>true,
+    chaseModelReady:()=>true,expectedSignalDataDate:()=> '2026-12-23',
+    quoteFreshForTrial:q=>q?.fresh===true,validTodayQuote:q=>q?.fresh===true,
+    newEntryRiskGate:()=>null,chasePass:()=>true,priceLimitState:()=>null,
+    num:(v,n=2)=>Number(v).toFixed(n),strongSelectionLabel:()=> '測試',strongEntryPolicyReady:true,
+    marketFraction:()=>.5,benchmark0050Quote:null};
+  const check=new Function(...Object.keys(params),src+'return strongEntryDecision;')(...Object.values(params));
+  const model={stock_id:'TEST',as_of:'2026-12-23',__manual_route:'v5_rebreak',metrics:{
+    close:100,ma5:100,ma10:99,ma20:98,ma60:97,position_1y_pct:20,v5:{entry_confirmed:true},
+    avg_volume_20_lots:1200,high20_prev:100}};
+  const quote={fresh:true,price:102,open:100,prev_close:100,high:102,volume_lots:1000,quote_time:'11:00:00'};
+  const ok=check(model,quote);
+  assert.equal(ok.buyable,true);assert.equal(ok.formal_validated,false);
+  assert.equal(ok.manual_route,'v5_rebreak');assert.match(ok.detail,/未通過獨立樣本外/);
+  for(const q of [{...quote,volume_lots:999},{...quote,fresh:false},{...quote,price:97},null])
+    assert.equal(check(model,q).buyable,false);
+  assert.equal(check({...model,as_of:'2026-12-22'},quote).buyable,false);
+  assert.equal(check({...model,__observation_only:true},quote).buyable,false);
+  flags.enabled=false;assert.equal(check(model,quote).buyable,false);flags.enabled=true;
+  routes.v5_rebreak.status='hold';assert.equal(check(model,quote).buyable,false);routes.v5_rebreak.status='manual_override';
+  routes.v5_rebreak.manual_override_id='invalid';assert.equal(check(model,quote).buyable,false);routes.v5_rebreak.manual_override_id=route.manual_override_id;
+  const retest={...model,__manual_route:'breakout_retest',metrics:{...model.metrics,v5:{entry_confirmed:false},
+    breakout_retest_no_lower_low:{version:'2026-12-22-breakout-retest-no-lower-low-v1',as_of:model.as_of,
+      state:'confirmed',eligible:true,risk_pass:true,higher_low:true,higher_high:true,volume_contraction:true,rebreak_trigger:101}}};
+  assert.equal(check(retest,quote).buyable,true);
+  assert.equal(check(retest,quote).formal_validated,false);
+  assert.equal(check(retest,{...quote,volume_lots:999}).buyable,false);
+  assert.equal(check(retest,{...quote,price:100.5}).buyable,false);
+  assert.equal(check({...retest,metrics:{...retest.metrics,breakout_retest_no_lower_low:{...retest.metrics.breakout_retest_no_lower_low,higher_low:false}}},quote).buyable,false);
+  const strong={...model,__manual_route:null,__strong_candidate:true,metrics:{...model.metrics,
+    strong_selection:{version:'2026-11-30-strong-selection-v2',candidate_only:true,kind:'strong_breakout',score:85}}};
+  assert.equal(check(strong,quote).buyable,true);
+  assert.equal(check(strong,quote).formal_validated,false);
+  const research=check(strong,{...quote,volume_lots:999});
+  assert.equal(research.buyable,false);assert.equal(research.research_trial,true);
+});
+
+console.log('Radar regression gates: '+passed+' groups passed; 0 network calls.');
