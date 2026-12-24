@@ -2165,7 +2165,7 @@ h1 {
           const cached = JSON.parse(localStorage.getItem(ENTRY_POOL_CACHE_KEY) || 'null');
           if (!cached || !Array.isArray(cached.items) || !cached.items.length) return [];
           if (!cached.saved_at || Date.now() - Number(cached.saved_at) > 5 * 86400000) return [];
-          return cached.items.filter(item=>strongSelectionMeta(item)&&recentModelForDisplay(item));
+          return cached.items.filter(item=>(strongSelectionMeta(item)||manualRouteMeta(item))&&recentModelForDisplay(item));
         } catch (error) { return []; }
       };
       const writeEntryPoolCache = items => {
@@ -4920,7 +4920,7 @@ h1 {
         entryStrategyRoutes=data?.strategy_routes||{};backgroundEntryMonitor=data?.background_monitor||{};
         strongEntryPolicyReady=data?.strong_selection?.entry_policy_version==='2026-11-30-strong-entry-v3'&&check.policy_version==='2026-11-30-strong-entry-v3'&&check.research_trial_enabled===true;
         const status=String(check.status||'unknown');
-        formalEntryValidation={enabled:check.formal_entry_enabled===true && status==='pass',
+        formalEntryValidation={enabled:check.formal_entry_enabled===true && (status==='pass'||(status==='manual_override'&&check.manual_override_id==='2026-12-24-user-override-v1')),
           status,reason:String(check.reason||'目前未開放正式進場')};
       };
       // A cached price from this morning is not fresh enough for an intraday trade.
@@ -5368,7 +5368,7 @@ h1 {
       // never becomes a trial just because a diagnostic line looks promising.
       const entryTrialGapNote=(item,quote,action)=>{
         if(action?.trialable===true&&action?.phase==='trial')return 'C與試單條件已驗證';
-        if(action?.buyable===true&&action?.phase==='confirmed')return '正式買點已驗證';
+        if(action?.buyable===true&&action?.phase==='confirmed')return action.manual_route?'手動放行買點（未獨立驗證）':'正式買點已驗證';
         if(item?.__observation_only===true||item?.__passive_monitor===true)
           return '僅研究觀察，未取得正式試單資格';
         if(action?.phase==='blocked')return '風控警示優先，不可試單';
@@ -5553,7 +5553,7 @@ h1 {
         const missingText=missing.length?'｜未達：'+missing.slice(0,4).join('、'):'';
         const decisionText=limitNow?.kind==='up'?'🔴 已觸及漲停｜不追價'
           :limitNow?.kind==='down'?'🟢 已觸及跌停｜暫不買'
-          :activeFormal?'🟢 正式買點（當日驗證）'
+          :activeFormal?(originalAction.manual_route?'🟢 手動放行買點（未獨立驗證）':'🟢 正式買點（當日驗證）')
           :activeTrial&&originalAction.research_green===true?'🟢 技術買進條件達標（研究型未驗證）'
           :activeTrial?'🟠 可小量試單（當日驗證）'
           :bucketLabel.includes('避開')?(originalAction.text||'🔴 風險警戒')
@@ -5716,7 +5716,7 @@ h1 {
         const safeCompleted=verifiedToday(labels.completedRows,'confirmed');
         const safeStarter=verifiedToday(labels.starterRows,'trial');
         const today=[
-          ...add(safeCompleted,'🟢 正式買點｜當日已驗證'),
+          ...safeCompleted.map(row=>({row,label:row.action?.manual_route?'🟢 手動放行｜技術買點（未完成獨立驗證）':'🟢 正式買點｜當日已驗證'})),
           ...safeStarter.map(row=>({row,label:row.action?.research_green===true
             ?'🟠 研究型技術觀察｜未通過樣本外驗證'
             :'🟠 可小量試單｜當日已驗證'}))];
@@ -5778,7 +5778,7 @@ h1 {
         const persistent=groupedEntrySavedWatches(shown);
         const groups=[
           compactEntryGroupHtml('today','🟠 可以試單／🟢 技術買進／正式買點',
-            '強勢股研究型試單；正式買點須獨立績效驗證',today,{open:true,alwaysShow:true}),
+            '手動放行技術買點未通過獨立績效驗證；仍須原進場條件',today,{open:true,alwaysShow:true}),
           compactEntryGroupHtml('tracking','⚡ 強攻觀察與候選',
             '強勢回檔、突破、趨勢觀察；未達盤中量價門檻不是買點',
             uniqueWatch,{open:true,extraHtml:persistent.savedHtml,extraCount:persistent.savedCount,alwaysShow:true}),
@@ -5976,7 +5976,7 @@ h1 {
         notice.innerHTML = '<b>🔔 盤中有效訊號更新｜'+changes.length+' 檔</b>'
           + '<div class="risk-note">只核對既有模型與當日有效成交；需自行評估部位及實際券商行情，不代表保證獲利或自動下單。</div>'
           + changes.slice(0,8).map(x => '<div class="risk-note">'
-            + (x.level === 3 ? '🟢 V5正式確認'
+            + (x.level === 3 ? '🟢 手動放行技術買點（未獨立驗證）'
               :x.level === 2 ? '🟢 技術買進條件達標（研究型、未通過回測）'
               :'🟠 盤中小量試單條件已到')
             + '｜<b>'+esc(x.id)+' '+esc(x.name)+'</b>｜模型日 '+esc(x.day)
@@ -6279,7 +6279,7 @@ h1 {
           const item=row.item||{},m=item.metrics||{},a=row.action||{};
           const date=String(item.as_of||''),q=validTodayQuote(row.quote)?row.quote:null;
           row={...row,quote:q};
-          if(strongSelectionMeta(item)){
+          if(strongSelectionMeta(item)||manualRouteMeta(item)){
             const decision=strongEntryDecision(item,q);
             const next={...row,action:decision};
             if(decision.phase==='trial'&&decision.trialable===true){b.focus.push(next);return;}
@@ -6474,8 +6474,8 @@ h1 {
         // No extra quote/scanner request. Never log EOD preparation as an actionable trial.
         completedRows.forEach(row=>void auditSignalObserved(
           row.item,row.quote,'buy',
-          '🟢 正式可買進｜'+String(row.action?.text||'盤中策略已確認'),
-          String(row.action?.detail||row.action?.text||'完整正式買進條件通過')
+          (row.action?.manual_route?'🟢 手動放行買點｜':'🟢 正式可買進｜')+String(row.action?.text||'盤中策略已確認'),
+          String(row.action?.detail||row.action?.text||'完整正式買進條件通過'),{manual_route:row.action?.manual_route}
         ));
         starterRows.forEach(row=>void auditSignalObserved(
           row.item,row.quote,'trial',
@@ -6734,15 +6734,15 @@ h1 {
           &&['starter','formal_candidate'].includes(
             String(item?.metrics?.trade_lifecycle?.entry?.state||'')));
         const ma10ScoreQualified=signedLifeRows.filter(item=>Number(item.score)>=75).length;
-        const formalGateNote=formalEntryValidation.status==='hold'
+        const formalGateNote=formalEntryValidation.status==='manual_override'?'🟢 三策略手動放行（獨立正期望尚未驗證）；仍需當日成交及原風控':formalEntryValidation.status==='hold'
           ?'🔒 正式綠燈暫停：'+String(formalEntryValidation.reason||'樣本外驗證未過')+'；橘燈仍可追蹤，不能視為正式買進'
           :formalEntryValidation.enabled?'🟢 正式買點仍須當日成交及原風控'
           :'🔒 正式綠色買點尚未驗證通過';
         const reclaimPrepared=liveBasePicks.filter(item=>reclaimResearchSetup(item)).length;
         const entryBlockingNote=formalGateNote
-          +'｜V5：'+(entryStrategyRoutes.v5_rebreak?.status==='pass'?'已驗證':'未放行')
-          +'｜強勢股：'+(entryStrategyRoutes.strong_entry?.status==='pass'?'已驗證':'未放行')
-          +'｜突破回測：'+(entryStrategyRoutes.breakout_retest?.status==='pass'?'已驗證':'未放行')
+          +'｜V5：'+(entryStrategyRoutes.v5_rebreak?.status==='manual_override'?'手動放行（未驗證）':entryStrategyRoutes.v5_rebreak?.status==='pass'?'已驗證':'未放行')
+          +'｜強勢股：'+(entryStrategyRoutes.strong_entry?.status==='manual_override'?'手動放行（未驗證）':entryStrategyRoutes.strong_entry?.status==='pass'?'已驗證':'未放行')
+          +'｜突破回測：'+(entryStrategyRoutes.breakout_retest?.status==='manual_override'?'手動放行（未驗證）':entryStrategyRoutes.breakout_retest?.status==='pass'?'已驗證':'未放行')
           +'｜背景研究取樣 '+(backgroundEntryMonitor.as_of||'待更新')+'：'+Number(backgroundEntryMonitor.stocks||0)+'檔，12分鐘研究條件 '+Number(backgroundEntryMonitor.sequence_confirmed_stocks||0)+'檔（非買點）'
           +'｜S生命週期候選 '+signedLifeRows.length+' 檔（非買點）'
           +'｜MA10早期路線75分門檻達標 '+ma10ScoreQualified+' 檔'
@@ -6766,7 +6766,7 @@ h1 {
           :'已出現盤中確認訊號；未入選者仍須依個股風控判定';
         const banner='<div class="entry-list-overview" data-stable-key="entry-overview">'
           +'<strong>🎯 進場雷達｜三種決策，一眼看懂</strong>'
-          +'<span>🟢 V5正式 '+completedRows.length+'｜🟠 研究型技術觀察 '+researchGreenCount
+          +'<span>🟢 手動放行買點 '+completedRows.length+'｜🟠 研究型技術觀察 '+researchGreenCount
           +'｜🟡 正式候選追蹤 '+eodTrialRows.filter(row=>row.action?.key==='eod_formal_candidate').length
           +'｜🟠 盤中可試單 '+actionableTrialCount
           +'｜📋 前次新版留存 '+retainedRows.length+diagnostic+'｜應更新日 '+esc(expectedSignalDataDate())
@@ -6862,10 +6862,29 @@ h1 {
         const m=item?.metrics?.strong_selection;
         return item?.__strong_candidate===true&&m?.version==='2026-11-30-strong-selection-v2'&&m?.candidate_only===true&&['strong_pullback','strong_breakout','strong_trend_watch','strong_attack_watch','strong_early_watch','strong_pullback_watch'].includes(m.kind)?m:null;
       };
+      const manualRouteMeta=item=>['v5_rebreak','breakout_retest'].includes(item?.__manual_route)?item.__manual_route:null;
+      const manualRouteEnabled=route=>formalEntryValidation.enabled&&formalEntryValidation.status==='manual_override'
+        &&entryStrategyRoutes[route]?.formal_entry_enabled===true&&entryStrategyRoutes[route]?.status==='manual_override'
+        &&entryStrategyRoutes[route]?.manual_override_id==='2026-12-24-user-override-v1';
+      const manualBuy=(base,route,detail)=>({...base,key:'manual_'+route,phase:'confirmed',className:'highwin',rank:115,buyable:true,trialable:false,live_quote_verified:true,manual_route:route,formal_validated:false,text:'🟢 手動放行｜'+({v5_rebreak:'V5回踩再攻',breakout_retest:'突破回測',strong_entry:'強勢股'}[route])+'技術買點',detail:detail+'｜未通過獨立樣本外正期望驗證，不保證獲利'});
+      const manualEodRouteDecision=(item,q,base)=>{
+        const route=manualRouteMeta(item),m=item.metrics||{},r=m.breakout_retest_no_lower_low||{};
+        const wait=(detail,more={})=>({...base,text:'🟡 '+(route==='v5_rebreak'?'V5回踩再攻':'突破回測')+'｜等待買點',detail,...more});
+        if(!manualRouteEnabled(route)||item.__observation_only===true||!unifiedRadarGeneration(item)||!chaseModelReady(item)||String(item.as_of)!==expectedSignalDataDate())return wait('策略或最新簽章日K待確認');
+        if(!quoteFreshForTrial(q))return wait('等待當日5分鐘內有效成交');
+        const risk=newEntryRiskGate(item,q);
+        if(risk)return wait(risk.detail||risk.text,{phase:risk.kind==='hard'?'blocked':'observe'});
+        const p=Number(q.price),mas=[m.ma10,m.ma20,m.ma60].map(Number),pos=m.position_1y_pct==null?NaN:Number(m.position_1y_pct),lots=Number(q.volume_lots);
+        if(!mas.every(v=>v>0&&Number.isFinite(v))||p<Math.max(...mas)||!chasePass(item,p)||!Number.isFinite(pos)||pos<0||pos>=85||lots<1000||!Number.isFinite(lots)||priceLimitState(item,q))return wait('原三均線、位階、防追高、千張成交量或漲跌停條件未齊');
+        const valid=route==='v5_rebreak'?m.v5?.entry_confirmed===true:r.version==='2026-12-22-breakout-retest-no-lower-low-v1'&&r.as_of===item.as_of&&r.state==='confirmed'&&r.eligible===true&&r.risk_pass===true&&r.higher_low===true&&r.higher_high===true&&r.volume_contraction===true&&Number(r.rebreak_trigger)>0&&p>=Number(r.rebreak_trigger);
+        if(!valid)return wait('原策略確認條件或再突破價未達');
+        return manualBuy(base,route,'原策略確認＋當日有效成交 '+num(p,2)+'｜三均線／位階／千張成交量及防追高通過');
+      };
       const strongEntryDecision=(item,quote=null)=>{
         const meta=strongSelectionMeta(item),m=item?.metrics||{},q=validTodayQuote(quote)?quote:null;
         const base={key:'strong_entry_watch',phase:'observe',className:'scout',rank:60,buyable:false,trialable:false,live_quote_verified:false};
         const wait=(text,detail,more={})=>({...base,text,detail,...more});
+        if(manualRouteMeta(item)){const decision=manualEodRouteDecision(item,q,base);if(decision.buyable||!meta)return decision;}
         if(item?.__observation_only===true||meta?.observation_only===true||['strong_attack_watch','strong_early_watch','strong_pullback_watch'].includes(meta?.kind))return wait('🟡 '+strongSelectionLabel(item),'獨立強勢觀察候選，尚未通過進場驗證，不可試單或買進');
         if(!meta||!unifiedRadarGeneration(item)||!chaseModelReady(item))
           return wait('⚪ 舊策略／未驗證｜僅供歷史觀察','不使用舊底部或V5訊號產生新買點',{stale_model:true,rank:0});
@@ -6899,11 +6918,14 @@ h1 {
         const rebound=p>=Math.max(ma5,ma10,ma20,ma60)&&p>=open&&p>=prev&&p>=high*.98;
         const pullback=meta.kind==='strong_pullback'&&p/ma20<=1.08&&pace>=.65&&pace<=2.5;
         const breakout=(meta.kind==='strong_breakout'||meta.kind==='strong_trend_watch')&&hi>0&&p>=hi&&p/ma20<=1.10&&pace>=1.2&&pace<=3;
+        if(score>=80&&liquidity&&rebound&&(pullback||breakout)&&p/prev<=1.06&&p/open<=1.055&&lots>=1000&&manualRouteEnabled('strong_entry'))
+          return manualBuy(base,'strong_entry','原強勢股量價條件及千張成交量通過｜有效成交 '+num(p,2)+'｜量速 '+num(pace,2)+'倍');
         if(score>=80&&liquidity&&rebound&&(pullback||breakout)&&p/prev<=1.06&&p/open<=1.055)
           return {...base,key:pullback?'strong_pullback_trial':'strong_breakout_trial',phase:'trial',className:'trial',rank:100+score/100,trialable:true,live_quote_verified:true,research_trial:true,quality_version:'2026-11-30-strong-entry-v3',text:pullback?'🟠 強勢回檔轉強｜研究型小量試單':'🟠 強勢突破確認｜研究型小量試單',detail:'有效成交 '+num(p,2)+'｜量速 '+num(pace,2)+'倍｜MA20乖離 '+num((p/ma20-1)*100,2)+'%｜尚未通過獨立正期望驗證，非正式買點'};
         return wait('🟡 強勢候選｜等待進場條件','需80分、守住短均線、當日轉強、量價確認及防追高；不因底部位階否決');
       };
       const strongSelectionRank = item => {
+        if(manualRouteMeta(item))return 400+Number(item.score||0)/100;
         const m=strongSelectionMeta(item);
         return m?({strong_pullback:300,strong_breakout:200,strong_trend_watch:100,strong_attack_watch:210,strong_early_watch:110,strong_pullback_watch:290}[m.kind]+Number(m.score||0)/100):0;
       };
@@ -8364,7 +8386,7 @@ h1 {
           pnl_pct:cost>0?(price/cost-1)*100:null,
           ma20_distance_pct:Number(m.ma20)>0?(price/Number(m.ma20)-1)*100:null,
           model_version:String(m.model?.version||''),reason:String(reason||'').slice(0,700),
-          holding_add_kind:String(extra?.holding_add_kind||'')
+          holding_add_kind:String(extra?.holding_add_kind||''),manual_route:String(extra?.manual_route||'')
         };
         signalAuditOutbox.set(key,{key,payload,observed_at:new Date().toISOString(),
           last_attempt_at:Date.now()});
@@ -10112,7 +10134,7 @@ function strongWatchHint(item,q,risk,meta){
             const finalWait = rows.filter(row => row.action.phase === 'final_wait').length;
             $('#note').textContent = finalQuoteWindow
               ? `🎯 盤後整理｜📌明日優先 ${groups.completedRows.length}｜🟠盤後試單觀察 ${groups.eodTrialRows.length}｜⚡日K補算 ${groups.recalcRows.length}｜🔵等回踩 ${groups.pullbackRows.length}｜🟠轉弱 ${groups.avoidRows.length}｜過期排除 ${groups.staleRows.length}｜資料完成後自動更新。${scanProgressSuffix()}`
-              : `🎯 進場雷達｜🚀起漲追蹤 ${groups.earlyRows.length}｜🟠有當日成交之小量試單 ${groups.starterRows.length}｜🟢驗證正式買點 ${groups.completedRows.length}｜🟡盤中試單待確認 ${groups.eodTrialRows.length}｜🟡等確認 ${groups.waitRows.length}｜🔵等回踩 ${groups.pullbackRows.length}｜🟠轉弱 ${groups.avoidRows.length}${quoteCoverage}｜有效試單優先看最上方。${scanProgressSuffix()}`;
+              : `🎯 進場雷達｜🚀起漲追蹤 ${groups.earlyRows.length}｜🟠有當日成交之小量試單 ${groups.starterRows.length}｜🟢技術買點（手動放行） ${groups.completedRows.length}｜🟡盤中試單待確認 ${groups.eodTrialRows.length}｜🟡等確認 ${groups.waitRows.length}｜🔵等回踩 ${groups.pullbackRows.length}｜🟠轉弱 ${groups.avoidRows.length}${quoteCoverage}｜有效試單優先看最上方。${scanProgressSuffix()}`;
             return;
           }
           const ranked = liveBasePicks.map(item => ({ item, quote: quoteMap.get(String(item.stock_id)) })).filter(row => row.quote).sort((a, b) => {
@@ -10189,7 +10211,7 @@ function strongWatchHint(item,q,risk,meta){
           &&m.holding_management?.strong_breakdown!==true;
       };
       const buildEntryPool = (_legacy=[], strongPicks=[]) => [...new Map(strongPicks
-        .filter(item=>strongSelectionMeta(item)&&recentModelForDisplay(item)&&!holdings.has(String(item.stock_id)))
+        .filter(item=>(strongSelectionMeta(item)||manualRouteMeta(item))&&recentModelForDisplay(item)&&!holdings.has(String(item.stock_id)))
         .map(item=>[String(item.stock_id),item])).values()]
         .sort((a,b)=>strongSelectionRank(b)-strongSelectionRank(a)).slice(0,60);
 
@@ -10200,7 +10222,7 @@ function strongWatchHint(item,q,risk,meta){
         try{
           const result=await fetchSharedModelSnapshot(entrySourceUrl(API,params),15000);
           const d=result?.data;
-          if(result?.response?.ok&&d?.ok&&isLockedRulePayload(d)&&d.strong_selection?.version==='2026-11-30-strong-selection-v2'&&d.strong_selection.primary===true&&d.strong_selection.screen_ready===true&&d.strong_selection.entry_policy_version==='2026-11-30-strong-entry-v3'&&d.entry_validation?.policy_version==='2026-11-30-strong-entry-v3')launchData=d;
+          if(result?.response?.ok&&d?.ok&&isLockedRulePayload(d)&&d.strong_selection?.version==='2026-11-30-strong-selection-v2'&&d.strong_selection.primary===true&&(d.strong_selection.screen_ready===true||d.entry_validation?.manual_override_id==='2026-12-24-user-override-v1')&&d.strong_selection.entry_policy_version==='2026-11-30-strong-entry-v3'&&d.entry_validation?.policy_version==='2026-11-30-strong-entry-v3')launchData=d;
         }catch{}
         if(launchData?.progress)latestScanProgress=launchData.progress;
         overnightPassiveResearch=[];
@@ -10237,7 +10259,7 @@ function strongWatchHint(item,q,risk,meta){
                 &&passiveRadarWatchEligible(item)).slice(0,5);
             const observed=[...historical,...breakoutFollowups];
             const ids=new Set(nextPool.map(item=>String(item.stock_id||'')));
-          nextPool=nextPool.filter(item=>!!strongSelectionMeta(item));
+          nextPool=nextPool.filter(item=>!!strongSelectionMeta(item)||!!manualRouteMeta(item));
           liveBasePicks = nextPool;
           if(nextPool.some(recentModelForDisplay))writeEntryPoolCache(nextPool.filter(recentModelForDisplay));
           // Do not destroy the last verified cache on a transient empty response.
@@ -10314,7 +10336,7 @@ function strongWatchHint(item,q,risk,meta){
                 &&passiveRadarWatchEligible(item)).slice(0,5);
             const observed=[...historical,...breakoutFollowups];
             const ids=new Set(nextPool.map(item=>String(item.stock_id||'')));
-            nextPool=nextPool.filter(item=>!!strongSelectionMeta(item));
+            nextPool=nextPool.filter(item=>!!strongSelectionMeta(item)||!!manualRouteMeta(item));
             liveBasePicks = nextPool;
             if(nextPool.some(recentModelForDisplay))writeEntryPoolCache(nextPool.filter(recentModelForDisplay));
             // Never erase last signed-v2 cache merely because a query returns zero.
