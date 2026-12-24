@@ -4914,8 +4914,10 @@ h1 {
       // The S launch API owns the formal strategy approval; no approval = no green entry.
       let strongEntryPolicyReady=false;
       let formalEntryValidation={enabled:false,status:'unknown',reason:'尚未取得策略驗證結果'};
+      let entryStrategyRoutes={},backgroundEntryMonitor={};
       const syncFormalEntryValidation = data => {
         const check=data?.entry_validation||{};
+        entryStrategyRoutes=data?.strategy_routes||{};backgroundEntryMonitor=data?.background_monitor||{};
         strongEntryPolicyReady=data?.strong_selection?.entry_policy_version==='2026-11-30-strong-entry-v3'&&check.policy_version==='2026-11-30-strong-entry-v3'&&check.research_trial_enabled===true;
         const status=String(check.status||'unknown');
         formalEntryValidation={enabled:check.formal_entry_enabled===true && status==='pass',
@@ -5191,7 +5193,7 @@ h1 {
           &&masOkay&&chasePass(item,price)
           &&Number.isFinite(position)&&position<85&&lots>=1000;
         const formal=eligible&&formalEntryValidation.enabled
-          &&(m.v5?.entry_confirmed===true || (signedStarterSetup
+          &&((m.v5?.entry_confirmed===true && entryStrategyRoutes.v5_rebreak?.status==='pass' && entryStrategyRoutes.v5_rebreak?.formal_entry_enabled===true) || (entryStrategyRoutes.strong_entry?.status==='pass' && entryStrategyRoutes.strong_entry?.formal_entry_enabled===true && signedStarterSetup
             &&m.ma_cluster?.all_rising===true
             &&m.ma_cluster?.above_all_mas===true
             &&Number(item.score)>=80
@@ -5544,7 +5546,7 @@ h1 {
         const v5=m.v5||{},missing=[];
         if(v5.weekly_k_pass===false)missing.push('V5週K');
         if(v5.monthly_k_pass===false)missing.push('V5月K');
-        if(v5.chip_pass===false)missing.push('V5籌碼');
+        if(v5.chip_pass===false)missing.push(v5.chip_score==null?'V5籌碼資料待補（未取得）':'V5籌碼未達門檻');
         if(v5.avg20_liquidity_pass===false)missing.push('20日均量');
         if(m.entry_candle_guard?.main_bull===false)missing.push('MA10／20／60結構');
         if(chaseOver(item,close))missing.push('距MA20超過'+chaseLimitNote(item));
@@ -5716,7 +5718,7 @@ h1 {
         const today=[
           ...add(safeCompleted,'🟢 正式買點｜當日已驗證'),
           ...safeStarter.map(row=>({row,label:row.action?.research_green===true
-            ?'🟢 研究型技術買進｜未通過樣本外驗證'
+            ?'🟠 研究型技術觀察｜未通過樣本外驗證'
             :'🟠 可小量試單｜當日已驗證'}))];
         const watch=[
           ...add(labels.tomorrowResearchRows,'🌙 明日研究追蹤｜非買點'),
@@ -6413,7 +6415,7 @@ h1 {
           if(visualReady(row)&&!['trial','confirmed'].includes(String(a.phase||''))){
             b.eodTrial.push(safeRow(row,{
               key:'eod_formal_candidate',phase:'observe',rank:55,className:'scout',
-              text:'🟢 綠燈候選追蹤｜正式買進待驗證',
+              text:'🟡 正式候選追蹤｜正式買進待驗證',
               detail:'模型 '+date+'｜日K均線、量價及位置初篩通過；尚未取得盤中成交確認'
                 +'及正式策略驗證，不代表現在可以買進'
             }));
@@ -6738,6 +6740,10 @@ h1 {
           :'🔒 正式綠色買點尚未驗證通過';
         const reclaimPrepared=liveBasePicks.filter(item=>reclaimResearchSetup(item)).length;
         const entryBlockingNote=formalGateNote
+          +'｜V5：'+(entryStrategyRoutes.v5_rebreak?.status==='pass'?'已驗證':'未放行')
+          +'｜強勢股：'+(entryStrategyRoutes.strong_entry?.status==='pass'?'已驗證':'未放行')
+          +'｜突破回測：'+(entryStrategyRoutes.breakout_retest?.status==='pass'?'已驗證':'未放行')
+          +'｜背景研究取樣 '+(backgroundEntryMonitor.as_of||'待更新')+'：'+Number(backgroundEntryMonitor.stocks||0)+'檔，12分鐘研究條件 '+Number(backgroundEntryMonitor.sequence_confirmed_stocks||0)+'檔（非買點）'
           +'｜S生命週期候選 '+signedLifeRows.length+' 檔（非買點）'
           +'｜MA10早期路線75分門檻達標 '+ma10ScoreQualified+' 檔'
           +'｜均線收復試單準備 '+reclaimPrepared+' 檔（須盤中C成交再驗，非買點）';
@@ -6760,8 +6766,8 @@ h1 {
           :'已出現盤中確認訊號；未入選者仍須依個股風控判定';
         const banner='<div class="entry-list-overview" data-stable-key="entry-overview">'
           +'<strong>🎯 進場雷達｜三種決策，一眼看懂</strong>'
-          +'<span>🟢 V5正式 '+completedRows.length+'｜🟢 研究型技術買進 '+researchGreenCount
-          +'｜🟢 綠燈候選追蹤 '+eodTrialRows.filter(row=>row.action?.key==='eod_formal_candidate').length
+          +'<span>🟢 V5正式 '+completedRows.length+'｜🟠 研究型技術觀察 '+researchGreenCount
+          +'｜🟡 正式候選追蹤 '+eodTrialRows.filter(row=>row.action?.key==='eod_formal_candidate').length
           +'｜🟠 盤中可試單 '+actionableTrialCount
           +'｜📋 前次新版留存 '+retainedRows.length+diagnostic+'｜應更新日 '+esc(expectedSignalDataDate())
           +scanCoverage+'</span>'
@@ -9861,7 +9867,7 @@ function strongWatchHint(item,q,risk,meta){
           ['週K≥80', v5.weekly_k_pass === true],
           ['月K≥80', v5.monthly_k_pass === true],
           ['20日均量≥500張', v5.avg20_liquidity_pass === true],
-          ['籌碼≥60', v5.chip_pass === true],
+          [v5.chip_score==null?'籌碼資料待補':'籌碼≥60', v5.chip_pass === true],
         ];
         const proximity = checks.filter(([, pass]) => pass).length;
         const missing = checks.filter(([, pass]) => !pass).map(([label]) => label);

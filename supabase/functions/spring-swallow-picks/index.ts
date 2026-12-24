@@ -84,6 +84,7 @@ async function attachTDCC(rows:any[]){
 }
 
 async function textSample(r:Response){try{return (await r.clone().text()).slice(0,300)}catch{return ''}}
+
 function buildStrongSelection(rows:any[],latest:string,reference:any[]=[]){
   const mean=xs=>xs.reduce((s,x)=>s+x,0)/xs.length;
   const pool=rows.filter(x=>String(x.as_of||"")===latest).map(x=>{
@@ -126,6 +127,60 @@ function buildStrongSelection(rows:any[],latest:string,reference:any[]=[]){
   candidates.sort((a,b)=>weight[b.metrics.strong_selection.kind]-weight[a.metrics.strong_selection.kind]||b.metrics.strong_selection.score-a.metrics.strong_selection.score||String(a.stock_id).localeCompare(String(b.stock_id)));
   return {rows:candidates,sample:comparator.length,benchmark,industry_coverage:industryGroups.length};
 }
+
+// Independent discovery lanes: verified daily snapshots only; never generate trial or buy permissions.
+function buildIndependentStrongWatch(rows:any[],screenRows:any[],latest:string,core:any[]){
+  const seen=new Set(core.map(x=>String(x.stock_id)));
+  const map=new Map(screenRows.map(x=>[String(x.stock_id),x]));
+  const result:any[]=[];
+  for(const x of rows){
+    const id=String(x.stock_id),w=map.get(id),m=x.metrics||{};
+    if(seen.has(id)||!w||w.status!=='expanded_watch'||String(x.as_of)!==latest||String(w.as_of)!==latest)continue;
+    const a=m.learning_prices;if(!Array.isArray(a)||a.length<23||String(a[a.length-1]?.[0])!==latest)continue;
+    const c=a.slice(-23).map(z=>Number(z[2]));if(!c.every(n=>Number.isFinite(n)&&n>0))continue;
+    const last=c[22],prev=c[21],mean=(z:number[])=>z.reduce((a,b)=>a+b,0)/z.length;
+    const ma10=mean(c.slice(-10)),ma20=mean(c.slice(-20)),prior10=mean(c.slice(-13,-3)),prior20=mean(c.slice(-23,-3));
+    const bias=(last/ma20-1)*100,vol=Number(m.current_volume_lots),av=Number(m.avg_volume_20_lots),open=Number(m.open);
+    if(![bias,vol,av,open].every(Number.isFinite)||open<=0||vol<500||av<500||last<ma20||bias>12||!chase(x,last)||m.entry_candle_guard?.weak_after_breakout===true||m.holding_management?.strong_breakdown===true)continue;
+    // Require official and signed daily closes to match; no stale-model promotions.
+    if(Math.abs(last-Number(w.close))>Math.max(.01,last*.0001))continue;
+    const lane=String(w.watch_kind),r1=last/prev-1,r5=last/c[17]-1,vr=vol/av;
+    let kind='',why='';
+    if((lane==='attack_watch'&&r1>=.08&&last>=open)||(lane==='breakout_watch'&&last>Number(m.high20_prev)&&last>prev&&vr>=1.15)){
+      kind='strong_attack_watch';why='攻擊紅K／帶量突破；不要求季線上揚';
+    }else if(lane==='attack_followup'&&last>=prev&&last>=ma10&&r5>0){
+      kind='strong_attack_watch';why='近期攻擊後續強；等待回踩與進場驗證';
+    }else if(lane==='pullback_watch'&&last>prev&&ma10>=ma20){
+      kind='strong_pullback_watch';why='月線支撐回測再攻；不要求季線上揚';
+    }else if(['early_watch','relative_watch','trend_watch'].includes(lane)&&ma10>prior10&&ma20>=prior20*.997&&r5>0){
+      kind='strong_early_watch';why='短均線轉強；不要求季線上揚';
+    }
+    if(!kind)continue;
+    const score=Math.min(79,Math.round(45+Math.min(15,Math.max(0,r5*100))+Math.min(10,Math.max(0,r1*100))+Math.min(9,vr*3)));
+    result.push({...x,__strong_candidate:true,__observation_only:true,__observation_zone:'launch',metrics:{...m,strong_selection:{version:'2026-11-30-strong-selection-v2',lane_policy:'20261204_v3',kind,score,reason:why,ma20_bias_pct:+bias.toFixed(2),day_volume_ratio:+vr.toFixed(2),candidate_only:true,observation_only:true,trial_authorized:false,buy_authorized:false,live_confirmation_required:true}}});
+  }
+  return result.sort((a,b)=>b.metrics.strong_selection.score-a.metrics.strong_selection.score||String(a.stock_id).localeCompare(String(b.stock_id)));
+}
+
+
+// Official EOD watch plan: same MA10/20 reference zone as the UI. No entry permission changes.
+function strongOfficialWatchPlan(x:any){
+  const m=x.metrics||{},meta=m.strong_selection||{},pos=(v:any)=>Number.isFinite(Number(v))&&Number(v)>0?Number(v):null;
+  const px=pos(m.close),ma10=pos(m.ma10),ma20=pos(m.ma20),ma60=pos(m.ma60),ma5=pos(m.ma5),hi=pos(m.high20_prev);
+  const pullback=['strong_pullback','strong_pullback_watch'].includes(meta.kind);
+  const independent=meta.observation_only===true||x.__observation_only===true;
+  const ceiling=ma20?ma20*(1+Math.min(cap(x),12,independent?12:pullback?8:10)/100):null;
+  const support=ma20===null?null:ma10!==null&&ma10>=ma20&&px!==null&&px>=ma10?ma10:ma20;
+  const distance=px!==null&&support!==null?(px/support-1)*100:null;
+  const supportState=!px||!ma20||distance===null?'unknown':px<ma20?'broken':distance<=2+1e-8?'near':'far';
+  const watchState=pullback?supportState:'other_lane';
+  const label=pullback?(supportState==='near'?'接近支撐優先觀察':supportState==='far'?'等待回測支撐':supportState==='broken'?'跌破月線，等待收復':'支撐資料不足'):meta.kind==='strong_attack_watch'?'攻擊轉強，等待回測守穩':meta.kind==='strong_early_watch'?'初期轉強，觀察短均線':meta.kind==='strong_breakout'?'觀察突破前高':'觀察趨勢延續';
+  const target=pullback?support:meta.kind==='strong_early_watch'?Math.max(ma10||0,ma20||0)||null:meta.kind==='strong_attack_watch'?support:[ma5,ma10,ma20,ma60,hi].every(v=>v!==null)?Math.max(ma5!,ma10!,ma20!,ma60!,hi!):null;
+  const round=(v:number|null)=>v===null?null:+v.toFixed(4);
+  const plan={version:'2026-12-04-strong-official-support-v1',as_of:x.as_of,source:'verified_daily_model',is_live:false,mode:meta.kind,state:watchState,main_watch:!pullback||supportState==='near',priority:pullback?(supportState==='near'?0:2):1,label,support_name:support===null?null:support===ma10&&ma10!==null?'MA10':'MA20',support_price:round(support),support_zone_top:round(support===null?null:support*1.02),distance_pct:round(distance),watch_price:round(target),chase_ceiling:round(ceiling),close:px,ma10,ma20,ma60,live_confirmation_required:true,not_a_buy_signal:true};
+  return {...x,metrics:{...m,strong_selection:{...meta,official_watch_plan:plan}}};
+}
+
 Deno.serve(async(req)=>{
   if(req.method==='OPTIONS')return new Response('ok',{headers:H});
   if(req.method!=='GET')return out({ok:false,error:'GET only'},405);
@@ -290,7 +345,33 @@ Deno.serve(async(req)=>{
   const state=sr.ok?((await sr.json())[0]||{}):{};
   const deriveLaunch=(x:any)=>{const m=x?.metrics||{},a=Number(x?.scores?.A||0),pos=Number(m.position_1y_pct),close=Number(m.close);if(!(a>=80&&Number.isFinite(pos)&&pos<=35&&Number.isFinite(close)&&close>0))return null;const levels=[['MA10',Number(m.ma10)],['MA20',Number(m.ma20)],['MA60',Number(m.ma60)]].filter(([,v])=>Number.isFinite(v)&&v>0).map(([label,v])=>({label,value:v,distance_pct:+((v/close-1)*100).toFixed(2)}));const overhead=levels.filter(z=>z.value>close).sort((a,b)=>a.value-b.value),existing=m.launch_candidate||{},structure=levels.length===3&&overhead.length===0?'all_above':overhead.length===1?'one_overhead':'multi_overhead';const recentDate=existing.recent_bc_date||(x.stage==='B'||x.stage==='C'?x.as_of:m.prior_b_date)||null;const recentStage=existing.recent_bc_stage||(x.stage==='B'||x.stage==='C'?x.stage:(m.prior_b_date?'B':null));return {...existing,eligible:true,a_score:a,position_1y_pct:pos,structure,structure_rank:structure==='all_above'?3:structure==='one_overhead'?2:1,available_ma_count:levels.length,overhead_count:overhead.length,overhead,recent_bc_date:recentDate,recent_bc_stage:recentStage,research_note:'發動候選只代表短期發動機率研究，不是正式進場；正式訊號仍以V5與風控為主'}}; 
   const rows=baseRows.map((x:any)=>{const launch=deriveLaunch(x);if(!launch)return x;const y=JSON.parse(JSON.stringify(x));y.metrics=y.metrics||{};y.metrics.launch_candidate=launch;return y});
-  const candidateRows=rows.filter((x:any)=>x?.stage==='B'||x?.stage==='C'||Number(x?.metrics?.current_volume_lots||0)>=1000);
+
+  // Current signed S research candidates for live ORANGE recheck only.
+  // This repairs transport filtering: A/WATCH stocks with <1000 EOD lots were
+  // excluded before admin.html could test an existing C quote.
+  // It does NOT authorize trial, formal buy, or modify S model rank/weights.
+  const orangeReclaimTransport=(x:any)=>{
+    if(!signedNew(x)||!isNewGeneration(x))return false;
+    const m=x?.metrics||{},g=m.entry_candle_guard||{},mc=m.ma_cluster||{};
+    const close=Number(m.close),ma10=Number(m.ma10),ma20=Number(m.ma20),
+      ma60=Number(m.ma60),avg=Number(m.avg_volume_20_lots),
+      lots=Number(m.current_volume_lots),pos=Number(m.position_1y_pct);
+    const life=String(m.scan_intelligence?.effective_lifecycle||'');
+    const discover=['PRELAUNCH','ACTIVE','ENTRY'].includes(life)
+      ||mc.watch_ready===true||m.bottom_start?.current_base===true
+      ||m.pullback_rebreak===true||m.prebreakout_scout?.eligible===true;
+    const pattern=String(m.shanchuan_v2?.mother_child?.lifecycle?.state||'');
+    return [close,ma10,ma20,ma60,avg,lots,pos].every(Number.isFinite)
+      &&Math.min(close,ma10,ma20,ma60)>0
+      &&Number(x.score)>=58&&discover&&avg>=200&&lots>=100
+      &&pos>=0&&pos<80&&ma10>=ma20*.975&&ma20>=ma60*.96
+      &&close>=ma20*.945&&close>=ma60*.945&&close<=ma20*1.065
+      &&g.weak_after_breakout!==true&&g.kd_high_weak!==true
+      &&m.holding_management?.strong_breakdown!==true
+      &&m.quality_gate?.pass!==false
+      &&!['child_low_broken','mother_low_broken','invalid','broken'].includes(pattern);
+  };
+  const candidateRows=rows.filter((x:any)=>x?.stage==='B'||x?.stage==='C'||Number(x?.metrics?.current_volume_lots||0)>=1000||(mode==='monitor'&&orangeReclaimTransport(x)));
   const relaxedPrelaunch=(x:any)=>{const m=x?.metrics||{},mc=m.ma_cluster||{};const close=Number(m.close),ma20=Number(m.ma20),k=Number(m.daily_k),pos=Number(m.position_1y_pct),cur=Number(m.current_volume_lots),avg=Number(m.avg_volume_20_lots),vr=Number(mc.day_volume_ratio),dist=Number(mc.distance_to_breakout_pct);const ext=ma20>0?(close/ma20-1)*100:999;return mc.all_rising===true&&mc.above_all_mas===true&&Number.isFinite(dist)&&dist>=-5&&dist<=0&&Number.isFinite(k)&&k>=35&&k<=80&&Number.isFinite(pos)&&pos<=80&&chase(x,close)&&cur>=1000&&avg>=500&&Number.isFinite(vr)&&vr>=.6&&vr<=1.8};
   const thursdayFirst=(x:any)=>{const m=x?.metrics||{},mc=m.ma_cluster||{},close=Number(m.close),open=Number(m.open),prev=Number(m.prev_close),cur=Number(m.current_volume_lots),avg=Number(m.avg_volume_20_lots),ret=prev>0?(close/prev-1)*100:999,vr=avg>0?cur/avg:0;return m.first_breakout20===true&&mc.all_rising===true&&mc.above_all_mas===true&&close>open&&close>prev&&cur>=1000&&avg>=500&&vr>=1&&ret<=8};
   const thursdayReady=(x:any)=>{const m=x?.metrics||{},mc=m.ma_cluster||{},close=Number(m.close),high=Number(m.high20_prev??m.recent_high20),cur=Number(m.current_volume_lots),avg=Number(m.avg_volume_20_lots);return mc.all_rising===true&&mc.above_all_mas===true&&Number.isFinite(high)&&high>0&&close>=high*.95&&close<=high&&cur>=1000&&avg>=500};
@@ -482,14 +563,11 @@ Deno.serve(async(req)=>{
     const m=x?.metrics||{},pos=Number(m.position_1y_pct),ma20=Number(m.ma20),close=Number(m.close);
     const distance=ma20>0?Math.max(0,(close/ma20-1)*100):99;
     const near=(Number(m.recent_high20)>0&&close<Number(m.recent_high20)&&close>=Number(m.recent_high20)*.95)?14:0;
-    // Learning rank adjustments are paused; preserve original model priority.
-    // Historical evidence remains stored for later independent evaluation.
-    const learningBias=0;
     const firstOrigin=Boolean(x?.as_of) && (String(m.ma_cluster?.launch_origin_date||'')===String(x.as_of) || m.ma_cluster?.display_first_bar===true);
     const firstBarPriority=firstOrigin && distance<=5 && m.entry_candle_guard?.weak_after_breakout!==true ? 18 : 0;
     return Number(x?.score||0)*3+firstBarPriority+(pos<=35?16:0)+near+(distance<=3?8:0)
        +(x?.stage==='B'||x?.stage==='C'?8:0)+(m?.trade_lifecycle?.entry?.state==='near'?8:0)
-       +learningBias+fundamentalRankBonus(x);
+       +fundamentalRankBonus(x);
   };
   // 2026-10-20 priority-only: research-backed strong pullback/rebreak.
   // This never changes the S core, score, stage, buyability, quotas or holdings.
@@ -637,9 +715,12 @@ Deno.serve(async(req)=>{
   };
   const entryLifeWatchRank=(x:any)=>signedEntryLife(x)==='formal_candidate'?3
     :signedEntryLife(x)==='starter'?2:0;
-  const ranked=(mode==='launch'?launchRows:candidateRows.filter((x:any)=>stage?x.stage===stage:(x.stage!=='WATCH'||(mode==='monitor'&&(firstBarObservation(x)||!!signedEntryLife(x)))))).sort((a:any,b:any)=>mode==='launch'
+  const ranked=(mode==='launch'?launchRows:candidateRows.filter((x:any)=>stage?x.stage===stage:(x.stage!=='WATCH'||(mode==='monitor'&&(firstBarObservation(x)||!!signedEntryLife(x)||orangeReclaimTransport(x)))))).sort((a:any,b:any)=>mode==='launch'
     ?((Number(String(b.as_of||'')===latestCandidateModelDay)-Number(String(a.as_of||'')===latestCandidateModelDay))||(Number(preBreakoutWatch(b))-Number(preBreakoutWatch(a)))||(Number(lowBaseWatch(a))-Number(lowBaseWatch(b)))||(qualityRank(b)-qualityRank(a))||(discoveryRank(b)-discoveryRank(a))||String(b.scanned_at).localeCompare(String(a.scanned_at)))
-    :((mode==='monitor'?((Number(firstBarObservation(b))-Number(firstBarObservation(a)))||(entryLifeWatchRank(b)-entryLifeWatchRank(a))):0)||(priority[b.stage]-priority[a.stage])||(strongRebreakStudyRank(b)-strongRebreakStudyRank(a))||((Number(b.score)-Number(a.score))*3+fundamentalRankBonus(b)-fundamentalRankBonus(a))
+    :((mode==='monitor'?((Number(firstBarObservation(b))-Number(firstBarObservation(a)))||(entryLifeWatchRank(b)-entryLifeWatchRank(a))
+      ||(Number(String(b.as_of||'')===latestCandidateModelDay&&orangeReclaimTransport(b))
+        -Number(String(a.as_of||'')===latestCandidateModelDay&&orangeReclaimTransport(a)))):0)
+      ||(priority[b.stage]-priority[a.stage])||(strongRebreakStudyRank(b)-strongRebreakStudyRank(a))||((Number(b.score)-Number(a.score))*3+fundamentalRankBonus(b)-fundamentalRankBonus(a))
       ||String(b.scanned_at).localeCompare(String(a.scanned_at)))).slice(0,limit);
   const stageCounts=candidateRows.reduce((m:any,x:any)=>(m[x.stage]=(m[x.stage]||0)+1,m),{});
   const launchCounts=launchRows.reduce((m:any,x:any)=>{if(lowBaseWatch(x))m.low_base_watch++;if(preBreakoutWatch(x))m.prebreakout_watch++;const lc=x?.metrics?.launch_candidate||{},mc=x?.metrics?.ma_cluster||{},seq=x?.metrics?.launch_sequence||mc.launch_sequence||{},s=String(lc.structure||'multi_overhead');m.total++;if(lc.eligible===true)m[s]=(m[s]||0)+1;if(x?.metrics?.bottom_start?.confirmed===true)m.bottom_confirmed++;if(x?.metrics?.bottom_start?.current_base===true)m.bottom_base++;if(mc.watch_ready===true||relaxedPrelaunch(x))m.prelaunch++;if(mc.breakout_detected_raw===true)m.first_raw++;if(mc.breakout_first_bar===true)m.first_actionable++;if(mc.breakout_detected_raw===true&&mc.breakout_first_bar!==true)m.first_hot++;const days=Number(seq.days_since_first);if(Number.isFinite(days)&&days>=1&&days<=3)m.follow_1_3++;if(seq.second_buy_candidate===true)m.second_buy++;return m},{total:0,prebreakout_watch:0,low_base_watch:0,all_above:0,one_overhead:0,multi_overhead:0,bottom_confirmed:0,bottom_base:0,prelaunch:0,first_raw:0,first_actionable:0,first_hot:0,follow_1_3:0,second_buy:0});
@@ -654,6 +735,7 @@ Deno.serve(async(req)=>{
   const latestCount=Number.isFinite(exactCount)?exactCount:latestIds.size;
   const latestPercent=total?+((latestCount/total)*100).toFixed(1):0;
   const strongPrimary=(!stage&&(mode==='launch'||mode==='monitor'||mode===''));
+  const fourLaneLaunch=strongPrimary&&mode==='launch';
   let screen:any=null,screenRows:any[]=[],modelRows:any[]=[];
   if(strongPrimary){
     try{
@@ -661,7 +743,7 @@ Deno.serve(async(req)=>{
       const payload=rr.ok?await rr.json():null;
       if(payload?.version==='2026-11-30-strong-selection-v2'&&Array.isArray(payload.reference)&&Array.isArray(payload.watch)){
         screen=payload;
-        const ids=payload.watch.filter((x:any)=>x.status==='trend_confirmed'&&/^[0-9A-Z.-]{2,12}$/.test(String(x.stock_id))).map((x:any)=>String(x.stock_id));
+        const ids=payload.watch.filter((x:any)=>/^[0-9A-Z.-]{2,12}$/.test(String(x.stock_id))&&(x.status==='trend_confirmed'||(fourLaneLaunch&&payload.cache_stale!==true&&x.status==='expanded_watch'&&Number(x.bias20_pct)>=0&&Number(x.bias20_pct)<=12&&Number(x.volume_lots)>=500&&Number(x.avg_volume_lots)>=500))).map((x:any)=>String(x.stock_id));
         if(ids.length&&/^\d{4}-\d{2}-\d{2}$/.test(payload.as_of)){
           const m=await db('spring_swallow_scan_results?select=stock_id,stock_name,industry,market,as_of,stage,score,scores,metrics,reasons,cautions,scanned_at&as_of=eq.'+payload.as_of+'&stock_id=in.('+ids.join(',')+')');
           if(m.ok)modelRows=(await m.json()).map((x:any)=>applyEntryValidationHold(x)).filter((x:any)=>isNewGeneration(x)&&signedNew(x));
@@ -670,12 +752,31 @@ Deno.serve(async(req)=>{
       }
     }catch{screen=null;screenRows=[];modelRows=[]}
   }
-  const strongSelection=screen?buildStrongSelection(modelRows,screen.as_of,screen.reference):{rows:[],sample:0,benchmark:'官方日K篩選暫不可用，不回退舊策略',industry_coverage:0};
-  const strongRows=strongSelection.rows;
+  const confirmedIds=new Set(screenRows.filter((x:any)=>x.status==='trend_confirmed').map((x:any)=>String(x.stock_id)));
+  const strongSelection=screen?buildStrongSelection(modelRows.filter((x:any)=>confirmedIds.has(String(x.stock_id))),screen.as_of,screen.reference):{rows:[],sample:0,benchmark:'官方日K篩選暫不可用，不回退舊策略',industry_coverage:0};
+  const coreRows=strongSelection.rows.map(strongOfficialWatchPlan);
+  const independentRows=fourLaneLaunch&&screen?.cache_stale!==true?buildIndependentStrongWatch(modelRows,screenRows,screen?.as_of,coreRows).map(strongOfficialWatchPlan):[];
+  const strongRows=[...coreRows,...independentRows];
+  if(fourLaneLaunch)strongRows.sort((a,b)=>{const pa=a.metrics.strong_selection.official_watch_plan,pb=b.metrics.strong_selection.official_watch_plan;return pa.priority-pb.priority||(pa.priority===0?pa.distance_pct-pb.distance_pct:0)});
+  const supportNear=strongRows.filter(x=>x.metrics.strong_selection.official_watch_plan.state==='near').length;
+  const supportPending=strongRows.filter(x=>!x.metrics.strong_selection.official_watch_plan.main_watch).length;
   const strongIds=new Set(strongRows.map((x:any)=>String(x.stock_id)));
-  const preliminary=screenRows.filter((x:any)=>!strongIds.has(String(x.stock_id))&& !modelRows.some((m:any)=>String(m.stock_id)===String(x.stock_id)&&(m.metrics?.entry_candle_guard?.weak_after_breakout===true||m.metrics?.holding_management?.strong_breakdown===true))).map((x:any)=>({...x,watch_only:true,reason:x.status==='history_pending'?'65日歷史待核對':'完整模型待核對；不可試單'}));
+  const preliminary=screenRows.filter((x:any)=>!strongIds.has(String(x.stock_id))&& !modelRows.some((m:any)=>String(m.stock_id)===String(x.stock_id)&&(m.metrics?.entry_candle_guard?.weak_after_breakout===true||m.metrics?.holding_management?.strong_breakdown===true))).map((x:any)=>({...x,watch_only:true,reason:x.status==='expanded_watch'?String(x.reason||'強勢股觀察')+'；完整模型及進場條件待核對，不可試單':x.status==='history_pending'?'65日歷史待核對':'完整模型待核對；不可試單'}));
   const legacySecondary=ranked.filter((x:any)=>x.metrics?.bottom_start?.confirmed===true||x.metrics?.bottom_start?.current_base===true||(mode==='monitor'&&!!signedEntryLife(x)));
   const selected=strongPrimary?strongRows.slice(0,limit):ranked;
   const liveRanked=await attachTDCC(selected);
-  return out({ok:true,tdcc_gate_version:TDCC_GATE_VERSION,chase_rule_version:CHASE_RULE_VERSION,rule_version:'2026-10-06-ma10-20-60-v1',rule_locked:true,mode,generated_at:new Date().toISOString(),fresh_hours:hrs,quality_screen:'2026-10-16-unified-shanchuan-generation-v3',candidate_generation:'shanchuan-independent-v2',quality_total:mode==='launch'?(strongPrimary?strongRows.length:launchRows.length):null,prior_model_date:previousCandidateModelDay||null,prior_observe_count:mode==='launch'?launchRows.filter((x:any)=>String(x.as_of||'')===previousCandidateModelDay).length:0,has_more:mode==='launch'&&(strongPrimary?strongRows.length>selected.length:launchRows.length>ranked.length),observation_only:true,observation_launch:observationLaunch,observation_entry:strongPrimary&&mode==='monitor'?[]:observationEntry,observation_followups:strongPrimary&&mode==='monitor'?[]:observationFollowups,scout_observations:mode==='launch'?scoutObservations:[],scout_policy:'shan-chuan-passive-first-bar-no-buy-no-extra-scan',observation_rule:'historical_snapshot_passive_watch_only_no_buy',launch_counts:launchCounts,progress:{total_stocks:total,scanned_recent:freshCount,scanned_recent_estimated:freshCountEstimated,scanned_fresh:latestCount,percent:latestPercent,latest_as_of:latestAsOf,latest_count:latestCount,latest_percent:latestPercent,latest_complete:total>0&&latestCount>=total*.98,cursor:state.cursor_pos??0,last_batch_at:state.last_batch_at,last_cycle_at:state.last_cycle_at,last_error:state.last_error,complete_cycle:!!state.last_cycle_at},stage_counts:stageCounts,industry_leaders:industryLeaders,picks:liveRanked,strong_preliminary:strongPrimary&&mode==='launch'?preliminary:[],strong_selection:{version:'2026-11-30-strong-selection-v2',primary:strongPrimary,as_of:screen?.as_of??latestAsOf,screen_ready:!!screen,official_count:screen?.official_count??0,reference_count:screen?.reference_count??0,preliminary_count:preliminary.length,shortlist_count:screen?.shortlist_count??0,sample_size:strongSelection.sample,industry_groups:strongSelection.industry_coverage,benchmark:strongSelection.benchmark,candidate_count:strongRows.length,pullback_count:strongRows.filter((x:any)=>x.metrics.strong_selection.kind==='strong_pullback').length,breakout_count:strongRows.filter((x:any)=>x.metrics.strong_selection.kind==='strong_breakout').length,trend_count:strongRows.filter((x:any)=>x.metrics.strong_selection.kind==='strong_trend_watch').length,entry_policy_version:'2026-11-30-strong-entry-v3',research_trial_enabled:true,formal_entry_enabled:false},filters:{min_daily_volume_lots_for_A:1000,bc_stage_exempt_from_daily_volume_display_filter:true,bc_low_volume_shown_as_warning:true,launch_candidate_exempt_from_daily_volume_display_filter:true,launch_candidate_rule:'2026-10-06：MA10/20/60齊揚且股價站上三線；發動前哨距20日前高約5%內；首根首次突破20日前高＋紅K＋量達20日均量1倍＋漲幅<=8%即抓；三線糾結<=8%只加分不淘汰；V5作後續二次確認。',v5_formal_liquidity_unchanged:true,exact_symbol_search_exempt:true,holdings_exempt_via_exact_search:true},entry_validation:strongPrimary?{status:'hold',policy_version:'2026-11-30-strong-entry-v3',research_trial_enabled:true,reason:'強勢股初步回測平均報酬仍為負；正式綠燈未獲獨立正期望驗證，僅允許盤中量價驗證的研究型試單',formal_entry_enabled:false}:{status:'hold',run_id:'2ead7e08-ce77-4c7b-acf3-58437e66b209',reason:'2025+樣本外回測未通過正期望門檻',formal_entry_enabled:false},notes:{A:'低階候選',B:'結構轉強標籤',C:'回踩再攻標籤',WATCH:'發動雷達可先於B/C出現'},disclaimer:'研究型選股模型，僅供研究參考，不構成投資建議。'});
+  // Route-specific admission evidence: none has independent matching live-entry validation yet.
+  const strategyRoutes={
+    v5_rebreak:{status:"hold",formal_entry_enabled:false,reason:"V5歷史隔日開盤回測不等於新版盤中進場樣本外驗證"},
+    strong_entry:{status:"hold",formal_entry_enabled:false,reason:"新版強勢股尚未取得獨立樣本外正期望"},
+    breakout_retest:{status:"hold",formal_entry_enabled:false,reason:"突破回測日K研究尚未取得獨立正期望"}
+  };
+  let backgroundMonitor:any={status:"unknown",as_of:null,samples:0,stocks:0};
+  if(mode==="monitor"){
+    try{
+      const rr=await db("asheng_research_quote_samples?select=stock_id,quote_date,quote_minute,entry_evidence&order=quote_date.desc,quote_minute.desc&limit=900");
+      if(rr.ok){const qs=await rr.json();const day=qs[0]?.quote_date??null;const current=qs.filter((q:any)=>q.quote_date===day&&q.entry_evidence?.version==="2026-12-24-background-entry-evidence-v1");backgroundMonitor={status:current.length?"research_evidence":"awaiting_new_samples",as_of:day,samples:current.length,stocks:new Set(current.map((q:any)=>q.stock_id)).size,sequence_confirmed_stocks:new Set(current.filter((q:any)=>q.entry_evidence?.research_sequence_confirmed===true).map((q:any)=>q.stock_id)).size};}
+    }catch{}
+  }
+  return out({strategy_routes:strategyRoutes,background_monitor:backgroundMonitor,ok:true,tdcc_gate_version:TDCC_GATE_VERSION,chase_rule_version:CHASE_RULE_VERSION,rule_version:'2026-10-06-ma10-20-60-v1',rule_locked:true,mode,generated_at:new Date().toISOString(),fresh_hours:hrs,quality_screen:'2026-10-16-unified-shanchuan-generation-v3',candidate_generation:'shanchuan-independent-v2',quality_total:mode==='launch'?(strongPrimary?strongRows.length:launchRows.length):null,prior_model_date:previousCandidateModelDay||null,prior_observe_count:mode==='launch'?launchRows.filter((x:any)=>String(x.as_of||'')===previousCandidateModelDay).length:0,has_more:mode==='launch'&&(strongPrimary?strongRows.length>selected.length:launchRows.length>ranked.length),observation_only:true,observation_launch:observationLaunch,observation_entry:strongPrimary&&mode==='monitor'?[]:observationEntry,observation_followups:strongPrimary&&mode==='monitor'?[]:observationFollowups,scout_observations:mode==='launch'?scoutObservations:[],scout_policy:'shan-chuan-passive-first-bar-no-buy-no-extra-scan',observation_rule:'historical_snapshot_passive_watch_only_no_buy',launch_counts:launchCounts,progress:{total_stocks:total,scanned_recent:freshCount,scanned_recent_estimated:freshCountEstimated,scanned_fresh:latestCount,percent:latestPercent,latest_as_of:latestAsOf,latest_count:latestCount,latest_percent:latestPercent,latest_complete:total>0&&latestCount>=total*.98,cursor:state.cursor_pos??0,last_batch_at:state.last_batch_at,last_cycle_at:state.last_cycle_at,last_error:state.last_error,complete_cycle:!!state.last_cycle_at},stage_counts:stageCounts,industry_leaders:industryLeaders,picks:liveRanked,strong_preliminary:strongPrimary&&mode==='launch'?preliminary:[],strong_selection:{version:'2026-11-30-strong-selection-v2',primary:strongPrimary,as_of:screen?.as_of??latestAsOf,screen_ready:!!screen,official_count:screen?.official_count??0,reference_count:screen?.reference_count??0,preliminary_count:preliminary.length,shortlist_count:screen?.shortlist_count??0,sample_size:strongSelection.sample,industry_groups:strongSelection.industry_coverage,benchmark:strongSelection.benchmark,candidate_count:strongRows.length,entry_review_candidate_count:coreRows.length,independent_observation_count:independentRows.length,lane_policy:fourLaneLaunch?'20261204_v3':'entry_review_locked',official_watch_policy:'2026-12-04-strong-official-support-v1',support_near_count:supportNear,support_pending_count:supportPending,main_watch_count:strongRows.length-supportPending,attack_count:independentRows.filter((x:any)=>x.metrics.strong_selection.kind==='strong_attack_watch').length,early_count:independentRows.filter((x:any)=>x.metrics.strong_selection.kind==='strong_early_watch').length,independent_pullback_count:independentRows.filter((x:any)=>x.metrics.strong_selection.kind==='strong_pullback_watch').length,pullback_count:strongRows.filter((x:any)=>x.metrics.strong_selection.kind==='strong_pullback').length,breakout_count:strongRows.filter((x:any)=>x.metrics.strong_selection.kind==='strong_breakout').length,trend_count:strongRows.filter((x:any)=>x.metrics.strong_selection.kind==='strong_trend_watch').length,entry_policy_version:'2026-11-30-strong-entry-v3',research_trial_enabled:true,formal_entry_enabled:false},filters:{min_daily_volume_lots_for_A:1000,bc_stage_exempt_from_daily_volume_display_filter:true,bc_low_volume_shown_as_warning:true,launch_candidate_exempt_from_daily_volume_display_filter:true,launch_candidate_rule:'2026-10-06：MA10/20/60齊揚且股價站上三線；發動前哨距20日前高約5%內；首根首次突破20日前高＋紅K＋量達20日均量1倍＋漲幅<=8%即抓；三線糾結<=8%只加分不淘汰；V5作後續二次確認。',v5_formal_liquidity_unchanged:true,exact_symbol_search_exempt:true,holdings_exempt_via_exact_search:true},entry_validation:strongPrimary?{status:'hold',policy_version:'2026-11-30-strong-entry-v3',research_trial_enabled:true,reason:'強勢股初步回測平均報酬仍為負；正式綠燈未獲獨立正期望驗證，僅允許盤中量價驗證的研究型試單',formal_entry_enabled:false}:{status:'hold',run_id:'2ead7e08-ce77-4c7b-acf3-58437e66b209',reason:'2025+樣本外回測未通過正期望門檻',formal_entry_enabled:false},notes:{A:'低階候選',B:'結構轉強標籤',C:'回踩再攻標籤',WATCH:'發動雷達可先於B/C出現'},disclaimer:'研究型選股模型，僅供研究參考，不構成投資建議。'});
 });
