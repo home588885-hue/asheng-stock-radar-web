@@ -1,0 +1,2 @@
+alter table public.asheng_research_quote_samples add column if not exists entry_evidence jsonb;
+alter table public.asheng_research_quote_samples add constraint asheng_entry_evidence_research_only_20261224 check (entry_evidence is null or ((jsonb_typeof(entry_evidence)='object' and entry_evidence->'formal_buy_authorized' = 'false'::jsonb and entry_evidence->>'classification' = 'research_quote_only') is true));
