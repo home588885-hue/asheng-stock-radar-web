@@ -80,3 +80,21 @@ test('UI only observes sector source, without touching action criteria or paid s
  assert.ok(begin>0&&end>begin);
  assert.doesNotThrow(()=>new vm.Script(html.slice(begin,end),{filename:'admin-sector.js'}));
 });
+
+test('sector UI labels stale or missing samples rather than promoting them to entry decisions',()=>{
+ const html=readFileSync(new URL('../admin.html',import.meta.url),'utf8');
+ const begin=html.indexOf('const sectorRotationText =');
+ const end=html.indexOf('const sectorRotationCompactHtml=',begin);
+ assert.ok(begin>=0&&end>begin);
+ const snippet=html.slice(begin,end);
+ const make=new Function('sectorRotationState','sectorCActivity','taipeiMarketState','stage',
+   snippet+'return sectorRotationText;');
+ const label=(state,live=null)=>make(state,live,()=>({open:true}),'ENTRY')('強勢測試','tse');
+ assert.match(label(null),/C盤中族群：資料不足.*S族群樣本：讀取中/);
+ const sectors=new Map([['強勢測試',{label:'強勢',sample_count:10}]]);
+ assert.match(label({as_of:date,stale:true,sectors}),/資料過期/);
+ assert.doesNotMatch(label({as_of:date,stale:true,sectors}),/S族群樣本：強勢/);
+ assert.match(label({as_of:date,stale:false,sectors}),/強勢.*10檔，非即時/);
+ assert.match(label({as_of:date,stale:false,sectors:new Map()}),/覆蓋不足/);
+ assert.doesNotMatch(snippet,/\bfetch\s*\(|buyable|trialable|setInterval|scanBatch/);
+});

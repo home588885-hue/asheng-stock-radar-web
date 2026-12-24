@@ -152,5 +152,15 @@ test('entry ready card displays missing C, signed model and trial quality withou
  assert.match(helper(item,{valid:true},{phase:'blocked'}),/不可試單/);
  assert.match(admin,/entryGapNote=entryTrialGapNote/);
  assert.match(admin,/\+'｜'\+entryGapNote/);
- assert.match(admin,/formalEntryValidation\.enabled&&m\.v5\?\.entry_confirmed===true/);
+ const from=admin.indexOf('const formal=eligible&&formalEntryValidation.enabled');
+ const to=admin.indexOf('if(formal)return',from);
+ assert.ok(from>=0&&to>from);
+ const gate=new Function('eligible','formalEntryValidation','m','entryStrategyRoutes','signedStarterSetup','item',
+   admin.slice(from,to)+'return formal;');
+ const strategy={status:'pass',formal_entry_enabled:true},model={v5:{entry_confirmed:true}};
+ assert.equal(gate(true,{enabled:true},model,{v5_rebreak:strategy},false,{}),true);
+ assert.equal(Boolean(gate(true,{enabled:true},model,{v5_rebreak:{...strategy,status:'manual_override'}},false,{})),false);
+ assert.equal(Boolean(gate(true,{enabled:false},model,{v5_rebreak:strategy},false,{})),false);
+ assert.match(helper(item,{valid:true},{phase:'confirmed',buyable:true,manual_route:'v5_rebreak'}),/手動放行.*未獨立驗證/);
+ assert.match(admin,/manual_route:route,formal_validated:false/);
 });
